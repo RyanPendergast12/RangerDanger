@@ -1,6 +1,7 @@
 """Diagnostic reports as JSON, Markdown or self-contained printable HTML."""
 from __future__ import annotations
 
+import re
 from html import escape
 
 from . import __version__
@@ -89,8 +90,9 @@ def build(q: Queries, *, vehicle_id: str, investigation: str | None = None, sess
 
 def markdown(r: dict) -> str:
     def cell(x) -> str:
-        return str(x).replace("|", "\\|").replace("\n", " ")
-    out = [f"# {r['title']}", "", f"Generated {r['generated_at']} by RangerDanger {r['version']}", ""]
+        """Plain text only: user notes must not become HTML, links or remote images."""
+        return re.sub(r"([\\|\[\]])", r"\\\1", " ".join(str(x).split())).replace("&", "&amp;").replace("<", "&lt;")
+    out = [f"# {cell(r['title'])}", "", f"Generated {r['generated_at']} by RangerDanger {r['version']}", ""]
     if r["synthetic"]:
         out += [f"> **{SYNTHETIC}**", ""]
     out += [f"> {r['disclaimer']}", ""]
@@ -98,9 +100,9 @@ def markdown(r: dict) -> str:
         out += [f"## {s['heading']}", ""]
         c = s["content"]
         if s["kind"] == "text":
-            out.append(c)
+            out.append(cell(c))
         elif s["kind"] == "list":
-            out += [f"- {x}" for x in c] or ["None."]
+            out += [f"- {cell(x)}" for x in c] or ["None."]
         elif len(c) < 2:
             out.append("None." if len(c[0]) > 1 else cell(c[0][0]))
         else:

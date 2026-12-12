@@ -1,6 +1,7 @@
 """Read-only queries shared by the API, the MCP server, reports and the AI assistant."""
 from __future__ import annotations
 
+import itertools
 import re
 import statistics
 from datetime import date, datetime, timedelta
@@ -35,7 +36,7 @@ class Queries:
         self.s = store
 
     def _get(self, table: str, ident: str) -> dict:
-        row = self.s.one(f"SELECT * FROM {table} WHERE n=?", parse_id(table, ident))  # noqa: S608
+        row = self.s.one(f"SELECT * FROM {table} WHERE n=?", parse_id(table, ident))
         if row is None:
             raise KeyError(f"{ident} not found")
         return present(table, row)
@@ -69,7 +70,7 @@ class Queries:
     # -- sessions and telemetry
     def sessions(self, vehicle_id: str | None = None, limit: int = 50) -> list[dict]:
         rows = self.s.rows("SELECT * FROM sessions WHERE vehicle_id=COALESCE(?,vehicle_id) ORDER BY started_at DESC "
-                           "LIMIT ?", vehicle_id, min(limit, 500))
+                           "LIMIT ?", vehicle_id, max(1, min(limit, 500)))
         out = []
         for r in rows:
             caps, summary = r.pop("capabilities"), r.pop("summary") or {}
@@ -160,7 +161,7 @@ class Queries:
     def events(self, vehicle_id: str | None, kind: str | None, limit: int = 200) -> list[dict]:
         rows = self.s.rows("SELECT e.session, e.t, e.kind, e.data, s.started_at FROM events e JOIN sessions s "
                            "ON s.n=e.session WHERE s.vehicle_id=COALESCE(?,s.vehicle_id) AND e.kind=COALESCE(?,e.kind) "
-                           "ORDER BY s.started_at DESC, e.t DESC LIMIT ?", vehicle_id, kind, min(limit, 1000))
+                           "ORDER BY s.started_at DESC, e.t DESC LIMIT ?", vehicle_id, kind, max(1, min(limit, 1000)))
         return [{"session": public_id("sessions", r["session"]), "t": r["t"], "kind": r["kind"], "data": r["data"],
                  "session_started": r["started_at"]} for r in rows]
 
@@ -201,7 +202,9 @@ class Queries:
 
     def readiness(self, vehicle_id: str) -> dict:
         e, m = self._last_event(vehicle_id, "readiness"), self._last_event(vehicle_id, "mode06")
-        out = {"available": bool(e), "monitors": {}, "mode06": m["data"]["results"] if m else [],
+        names = (self.vehicle(vehicle_id)["profile_data"] or {}).get("mode06_tests", {})
+        results = [r | {"name": names.get(r["test"], "Unnamed test")} for r in m["data"]["results"]] if m else []
+        out = {"available": bool(e), "monitors": {}, "mode06": results,
                "mode06_note": "Raw values. Ford scaling is not applied because it is not verified."}
         return out | ({"session": e["session"], "at": e["session_started"]} | e["data"] if e else {})
 
@@ -212,7 +215,7 @@ class Queries:
         rows = self.s.rows("SELECT d.*, s.started_at session_started, s.synthetic FROM detections d JOIN sessions s "
                            "ON s.n=d.session WHERE d.vehicle_id=COALESCE(?,d.vehicle_id) "
                            "AND d.session=COALESCE(?,d.session) AND d.status=COALESCE(?,d.status) "
-                           "ORDER BY s.started_at DESC, d.n DESC LIMIT ?", vehicle_id, n, status, min(limit, 1000))
+                           "ORDER BY s.started_at DESC, d.n DESC LIMIT ?", vehicle_id, n, status, max(1, min(limit, 1000)))
         return [present("detections", r) for r in rows]
 
     def detection(self, ident: str) -> dict:
@@ -243,6 +246,11 @@ class Queries:
         inv["synthetic"] = self.vehicle(inv["vehicle_id"])["synthetic"]
         inv["evidence"] = [present("evidence", e) for e in self.s.rows(
             "SELECT * FROM evidence WHERE investigation=? ORDER BY n", n)]
+        # Hypotheses may cite findings that belong to another investigation. Include those rows too.
+        cited = {e for h in inv.get("hypotheses", []) for c in h["supporting"] + h["contradicting"] for e in c["evidence"]}
+        for eid in sorted(cited - {e["id"] for e in inv["evidence"]}):
+            if row := self.s.one("SELECT * FROM evidence WHERE n=?", parse_id("evidence", eid)):
+                inv["evidence"].append(present("evidence", row))
         raw = self.s.rows("SELECT d.*, s.started_at session_started FROM detections d JOIN sessions s ON s.n=d.session "
                           "WHERE d.investigation=? ORDER BY d.n", n)
         dets = inv["detections"] = [present("detections", d) for d in raw]
@@ -260,6 +268,9 @@ class Queries:
             "SELECT COUNT(*) n FROM sessions WHERE vehicle_id=? AND status='finished' AND started_at>?",
             inv["vehicle_id"], newest)["n"]
         return inv
+
+    def evidence(self, ident: str) -> dict:
+        return self._get("evidence", ident)
 
     def rules(self) -> list[dict]:
         return [r.model_dump(exclude_none=True) for r in load_rules(config.RULES_DIR)]
@@ -284,7 +295,7 @@ class Queries:
             hit = [i for i, s in enumerate(order) if s in seen]
             if not hit:
                 continue
-            clean = sum(b - a - 1 for a, b in zip(hit, hit[1:], strict=False))
+            clean = sum(b - a - 1 for a, b in itertools.pairwise(hit))
             temps = [o["coolant"] for o in g["onsets"] if o["coolant"] is not None]
             notes = []
             if len(hit) > 1:

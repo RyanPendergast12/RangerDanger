@@ -1,6 +1,7 @@
 """Streaming rule evaluation. The same engine runs live and over recordings."""
 from __future__ import annotations
 
+import itertools
 import re
 import statistics
 from bisect import bisect_left, bisect_right
@@ -160,7 +161,7 @@ class RuleEngine:
                 ev += found
             return ok
         if p.any is not None:
-            return any([self._eval(c, t, ev) for c in p.any])  # list: collect evidence from every branch
+            return any([self._eval(c, t, ev) for c in p.any])  # noqa: C419  collect evidence from every branch
         if p.signal:
             return self._signal(p, t, ev)
         if p.dtc:
@@ -248,7 +249,7 @@ class RuleEngine:
             case "range": return max(vs) - min(vs)
             case "count": return len(vs)
             case "rate": return (vs[-1] - vs[0]) / max(ts[-1] - ts[0], .1)
-            case "crossings": return sum((a < p.level) != (b < p.level) for a, b in zip(vs, vs[1:], strict=False))
+            case "crossings": return sum((a < p.level) != (b < p.level) for a, b in itertools.pairwise(vs))
         raise AssertionError(p.agg)
 
     def _dtc(self, p: Predicate, t: float, ev: list[Evidence]) -> bool:

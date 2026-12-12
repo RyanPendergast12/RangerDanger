@@ -1,0 +1,50 @@
+name: Vehicle compatibility report
+description: Tell us what happened with a real vehicle and adapter
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **Do not post your VIN, not even part of it.** This page is public. Also leave out number plates,
+        the database, backups, raw recordings and screenshots that show any of these.
+  - type: checkboxes
+    id: privacy
+    attributes:
+      label: Privacy
+      options:
+        - label: I checked that this report contains no VIN, number plate, database or raw recording.
+          required: true
+  - type: input
+    id: vehicle
+    attributes:
+      label: Year, make, model, engine and transmission
+      placeholder: 2004 Ford Ranger, 4.0L, automatic
+    validations: {required: true}
+  - type: input
+    id: adapter
+    attributes:
+      label: Adapter and firmware
+      description: As shown on the dashboard.
+    validations: {required: true}
+  - type: dropdown
+    id: result
+    attributes:
+      label: Result
+      options:
+        - Connected and showed live data
+        - Connected, with missing or wrong data
+        - The adapter answered but the vehicle did not
+        - The adapter was not found
+    validations: {required: true}
+  - type: input
+    id: protocol
+    attributes:
+      label: Protocol found
+      placeholder: SAE J1850 PWM
+  - type: textarea
+    id: pids
+    attributes:
+      label: Supported PIDs and services
+  - type: textarea
+    id: notes
+    attributes:
+      label: What matched a scan tool or gauge, and what did not?

@@ -1,0 +1,78 @@
+@import "tailwindcss";
+@import "uplot/dist/uPlot.min.css";
+@import "@fontsource/barlow/latin-400.css";
+@import "@fontsource/barlow/latin-500.css";
+@import "@fontsource/barlow/latin-600.css";
+@import "@fontsource/barlow-semi-condensed/latin-500.css";
+@import "@fontsource/barlow-semi-condensed/latin-600.css";
+
+/* The console is colourless on purpose: a hue always means severity, status or synthetic. */
+@theme {
+  --color-*: initial;
+  --color-white: #fff;
+  --color-ground: #191b1d;
+  --color-panel: #222527;
+  --color-raised: #2d3134;
+  --color-line: #3a3f43;
+  --color-edge: #7a8287;
+  --color-ink: #eeece6;
+  --color-dim: #b3b7b8;
+  --color-faint: #969c9f;
+  --color-red: #ff7a6b;
+  --color-orange: #ff9f5a;
+  --color-amber: #f3c04b;
+  --color-green: #6fca8b;
+  --color-blue: #7cb8f7;
+  --font-sans: "Barlow", system-ui, sans-serif;
+  --font-cond: "Barlow Semi Condensed", "Barlow", system-ui, sans-serif;
+  --radius-*: initial;
+  --radius-sm: 3px;
+}
+
+@layer base {
+  html { scrollbar-color: var(--color-line) transparent; }
+  body { @apply bg-ground text-ink font-sans text-[15px] leading-normal; font-variant-numeric: tabular-nums; }
+  h1, h2, h3 { @apply font-semibold; text-wrap: balance; }
+  h1 { @apply text-[26px] leading-tight; }
+  h2 { @apply text-[17px] leading-snug; }
+  a { @apply underline decoration-edge underline-offset-3 hover:decoration-ink; }
+  :focus-visible { outline: 2px solid var(--color-ink); outline-offset: 2px; }
+  button { @apply cursor-pointer disabled:cursor-not-allowed; }
+  input:not([type="checkbox"], [type="range"]), select, textarea {
+    @apply bg-ground border border-edge rounded-sm px-2.5 py-1.5 w-full min-w-0;
+  }
+  input:not([type="checkbox"], [type="range"]), select { @apply h-9.5; }
+  input[type="checkbox"], input[type="range"] { accent-color: var(--color-ink); }
+  input[type="checkbox"] { @apply size-4 shrink-0; }
+  th { @apply text-left font-medium text-dim; }
+  dialog { @apply m-auto bg-panel text-ink border border-edge; }
+  dialog::backdrop { background: rgb(10 11 12 / .7); }
+  summary { @apply cursor-pointer; }
+}
+
+@layer components {
+  .btn { @apply inline-flex items-center justify-center gap-2 border border-edge rounded-sm px-3.5 py-1.5 font-medium no-underline whitespace-nowrap bg-raised hover:border-ink disabled:opacity-50 disabled:hover:border-edge; }
+  .btn-main { @apply bg-ink text-ground border-ink hover:bg-white; }
+  .btn-quiet { @apply bg-transparent border-transparent px-2; }
+  .num { @apply font-cond font-semibold; }
+  .tbl { @apply w-full border-collapse text-[14px]; }
+  .tbl th, .tbl td { @apply py-2 pr-4 align-top border-b border-line; }
+  .tbl th { @apply whitespace-nowrap; }
+  .tbl tr:last-child > :is(td, th[scope="row"]) { @apply border-b-0; }
+}
+
+/* Synthetic data is fenced in: hatched banner and a frame around the whole window. */
+.hatch { background-image: repeating-linear-gradient(135deg, rgb(124 184 247 / .26) 0 8px, transparent 8px 18px); }
+.synthetic-frame { position: fixed; inset: 0; border: 3px solid var(--color-blue); pointer-events: none; z-index: 60; }
+.no-data { background-image: repeating-linear-gradient(135deg, var(--color-line) 0 1px, transparent 1px 7px); }
+
+.needle { transition: transform .35s linear; }
+.flash { animation: flash 1.6s ease-out; }
+@keyframes flash { from { background: var(--color-raised); } }
+.rec-dot { animation: pulse 1.6s ease-in-out infinite; }
+@keyframes pulse { 50% { opacity: .3; } }
+@media (prefers-reduced-motion: reduce) {
+  *, ::before, ::after { animation: none !important; transition: none !important; }
+}
+.u-select { background: rgb(238 236 230 / .14); }
+.u-cursor-x { border-right: 1px solid var(--color-edge) !important; }

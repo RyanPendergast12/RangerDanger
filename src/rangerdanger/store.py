@@ -57,7 +57,7 @@ def parse_id(table: str, value: str | int) -> int:
     if isinstance(value, int):
         return value
     prefix, _, num = value.rpartition("-")
-    if prefix not in ("", PREFIX[table]) or not num.isdigit():
+    if prefix not in ("", PREFIX[table]) or not num.isdigit() or len(num) > 12:
         raise KeyError(f"{value!r} is not a {table} id")
     return int(num)
 
@@ -71,6 +71,7 @@ class Store:
         with self.lock:
             self.db.execute("PRAGMA journal_mode=WAL")
             self.db.execute("PRAGMA synchronous=NORMAL")
+            self.db.execute("PRAGMA secure_delete=ON")  # overwrite deleted rows instead of leaving them readable
             self.db.executescript(SCHEMA)
             for vid, name, syn in ((REAL_VEHICLE, "2004 Ford Ranger Edge 4x4", 0),
                                    (SIM_VEHICLE, "Simulated Ranger", 1)):
@@ -103,12 +104,12 @@ class Store:
 
     def insert(self, table: str, **cols: Any) -> int:
         vals = [json.dumps(v) if k in JSON_COLS and v is not None else v for k, v in cols.items()]
-        sql = f"INSERT INTO {table}({','.join(cols)}) VALUES({','.join('?' * len(cols))})"  # noqa: S608
+        sql = f"INSERT INTO {table}({','.join(cols)}) VALUES({','.join('?' * len(cols))})"
         return int(self.run(sql, *vals).lastrowid)
 
     def update(self, table: str, n: int | str, key: str = "n", **cols: Any) -> None:
         vals = [json.dumps(v) if k in JSON_COLS and v is not None else v for k, v in cols.items()]
-        sql = f"UPDATE {table} SET {','.join(f'{c}=?' for c in cols)} WHERE {key}=?"  # noqa: S608
+        sql = f"UPDATE {table} SET {','.join(f'{c}=?' for c in cols)} WHERE {key}=?"
         self.run(sql, *vals, n)
 
     def write_batch(self, session: int, samples: list, frames: list) -> None:
@@ -143,7 +144,7 @@ class Store:
         with self.lock:
             for table, col in (("samples", "session"), ("frames", "session"), ("events", "session"),
                                ("evidence", "session"), ("detections", "session"), ("sessions", "n")):
-                self.db.execute(f"DELETE FROM {table} WHERE {col}=?", (n,))  # noqa: S608
+                self.db.execute(f"DELETE FROM {table} WHERE {col}=?", (n,))
             # drop investigations that no longer have any detection behind them
             self.db.execute("DELETE FROM investigations WHERE resolution IS NULL AND n NOT IN "
                             "(SELECT investigation FROM detections WHERE investigation IS NOT NULL)")
@@ -166,9 +167,11 @@ class Store:
         for n in ids:
             self.delete_session(n)
         for table in ("investigations", "maintenance", "reminders"):
-            self.run(f"DELETE FROM {table} WHERE vehicle_id=?", vehicle_id)  # noqa: S608
+            self.run(f"DELETE FROM {table} WHERE vehicle_id=?", vehicle_id)
         self.run("UPDATE vehicles SET vin_masked=NULL, odometer_km=NULL WHERE id=?", vehicle_id)
         self.audit("vehicle_data_deleted", vehicle_id)
+        with self.lock:
+            self.db.execute("PRAGMA wal_checkpoint(TRUNCATE)")
         return len(ids)
 
     def backup(self, dest: Path) -> None:

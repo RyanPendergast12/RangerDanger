@@ -6,14 +6,14 @@ import csv
 import io
 import json
 from contextlib import asynccontextmanager
+from datetime import date
 from pathlib import Path
 from typing import Annotated, Literal
-from urllib.parse import urlparse
 
 from fastapi import FastAPI, HTTPException, Query, Request, WebSocket, WebSocketDisconnect
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, PlainTextResponse, Response
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, Field, ValidationError
+from pydantic import AfterValidator, BaseModel, Field, ValidationError
 from yaml import YAMLError
 
 from .. import __version__, config, reports
@@ -29,6 +29,9 @@ from ..simulator.scenarios import SCENARIOS
 from ..store import SIM_VEHICLE, Store, now_iso, parse_id, public_id
 
 LOCAL_HOSTS = {"127.0.0.1", "localhost"}
+MAX_BODY = 1_000_000
+Day = Annotated[str, AfterValidator(lambda v: date.fromisoformat(v).isoformat())]  # a real calendar date
+Limit = Annotated[int, Query(ge=1, le=1000)]
 
 
 class SimStart(BaseModel):
@@ -49,7 +52,7 @@ class StatusChange(BaseModel):
     confirmed_cause: str | None = Field(None, max_length=500)
     repair: str | None = Field(None, max_length=200)
     outcome: str | None = Field(None, max_length=1000)
-    date: str | None = Field(None, pattern=r"^\d{4}-\d{2}-\d{2}$")
+    date: Day | None = None
 
 
 class RuleTest(BaseModel):
@@ -59,11 +62,11 @@ class RuleTest(BaseModel):
 
 class MaintenanceIn(BaseModel):
     vehicle_id: str
-    date: str = Field(pattern=r"^\d{4}-\d{2}-\d{2}$")
+    date: Day
     kind: Literal["repair", "service", "inspection", "note"]
     title: str = Field(min_length=1, max_length=200)
     odometer_km: float | None = Field(None, ge=0, le=3e6)
-    cost: float | None = Field(None, ge=0)
+    cost: float | None = Field(None, ge=0, le=1e7)
     receipt_ref: str | None = Field(None, max_length=200)
     notes: str | None = Field(None, max_length=4000)
 
@@ -71,10 +74,10 @@ class MaintenanceIn(BaseModel):
 class ReminderIn(BaseModel):
     vehicle_id: str
     title: str = Field(min_length=1, max_length=200)
-    interval_km: float | None = Field(None, gt=0)
-    interval_days: int | None = Field(None, gt=0)
-    last_km: float | None = Field(None, ge=0)
-    last_date: str | None = Field(None, pattern=r"^\d{4}-\d{2}-\d{2}$")
+    interval_km: float | None = Field(None, gt=0, le=1e6)
+    interval_days: int | None = Field(None, gt=0, le=36500)
+    last_km: float | None = Field(None, ge=0, le=3e6)
+    last_date: Day | None = None
     source: str | None = Field(None, max_length=300)
 
 
@@ -138,28 +141,32 @@ def create_app(store: Store | None = None) -> FastAPI:
         yield
         await asyncio.to_thread(runner.stop)
 
-    app = FastAPI(title="RangerDanger", version=__version__, lifespan=lifespan)
+    app = FastAPI(title="RangerDanger", version=__version__, lifespan=lifespan, docs_url=None, redoc_url=None)
     app.state.runner = runner
 
     def local(headers) -> bool:
         """Stops DNS rebinding and other websites from driving the local API."""
-        if (headers.get("host") or "").rsplit(":", 1)[0] not in LOCAL_HOSTS:
+        host = headers.get("host") or ""
+        if host.rsplit(":", 1)[0] not in LOCAL_HOSTS:
             return False
         origin = headers.get("origin")
-        return origin is None or urlparse(origin).hostname in LOCAL_HOSTS
+        # "same-site" covers other ports on this computer, which are not our pages either.
+        return origin in (None, f"http://{host}") and headers.get("sec-fetch-site", "none") in ("none", "same-origin")
 
     @app.middleware("http")
     async def guard(request: Request, call_next):
         if not local(request.headers):
             return JSONResponse({"detail": "RangerDanger only answers requests from this computer"}, 403)
+        size = request.headers.get("content-length", "0")
+        if "transfer-encoding" in request.headers or not size.isdigit() or int(size) > MAX_BODY:
+            return JSONResponse({"detail": "the request is too large"}, 413)
         response = await call_next(request)
         response.headers["X-Content-Type-Options"] = "nosniff"
         response.headers["X-Frame-Options"] = "DENY"
         response.headers["Referrer-Policy"] = "no-referrer"
-        if not request.url.path.startswith(("/docs", "/openapi")):
-            response.headers["Content-Security-Policy"] = (
-                "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; "
-                f"connect-src 'self' ws://127.0.0.1:{config.PORT} ws://localhost:{config.PORT}; frame-ancestors 'none'")
+        response.headers["Content-Security-Policy"] = (
+            "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; "
+            f"connect-src 'self' ws://127.0.0.1:{config.PORT} ws://localhost:{config.PORT}; frame-ancestors 'none'")
         return response
 
     @app.exception_handler(KeyError)
@@ -207,7 +214,7 @@ def create_app(store: Store | None = None) -> FastAPI:
         app.get(f"/api/vehicles/{{vehicle_id}}/{name}", name=name)(fn)
 
     @app.get("/api/vehicles/{vid}/before-after")
-    def before_after(vid: str, date: Annotated[str, Query(pattern=r"^\d{4}-\d{2}-\d{2}$")]):
+    def before_after(vid: str, date: Day):
         return q.before_after(vid, date)
 
     @app.delete("/api/vehicles/{vid}/data")
@@ -229,7 +236,7 @@ def create_app(store: Store | None = None) -> FastAPI:
         return [s.public() for s in SIGNALS.values()]
 
     @app.get("/api/sessions")
-    def sessions(vehicle_id: str | None = None, limit: int = 50):
+    def sessions(vehicle_id: str | None = None, limit: Limit = 50):
         return q.sessions(vehicle_id, limit)
 
     @app.get("/api/sessions/compare")
@@ -320,7 +327,7 @@ def create_app(store: Store | None = None) -> FastAPI:
     # -- detections, rules, investigations
     @app.get("/api/detections")
     def detections(vehicle_id: str | None = None, session: str | None = None, status: str | None = None,
-                   limit: int = 200):
+                   limit: Limit = 200):
         return q.detections(vehicle_id, session, status, limit)
 
     @app.get("/api/detections/{did}")
@@ -332,6 +339,10 @@ def create_app(store: Store | None = None) -> FastAPI:
         q.detection(did)
         store.update("detections", parse_id("detections", did), status=status)
         return q.detection(did)
+
+    @app.get("/api/evidence/{eid}")
+    def evidence(eid: str):
+        return q.evidence(eid)
 
     @app.get("/api/rule-sources")
     def rule_sources():
@@ -383,7 +394,7 @@ def create_app(store: Store | None = None) -> FastAPI:
 
     @app.delete("/api/{table}/{ident}")
     def delete_entry(table: Literal["maintenance", "reminders"], ident: str):
-        if not store.run(f"DELETE FROM {table} WHERE n=?", parse_id(table, ident)).rowcount:  # noqa: S608
+        if not store.run(f"DELETE FROM {table} WHERE n=?", parse_id(table, ident)).rowcount:
             raise HTTPException(404, f"{ident} not found")
         return {"deleted": ident}
 
@@ -406,7 +417,7 @@ def create_app(store: Store | None = None) -> FastAPI:
         return ai.ask(body.question, body.vehicle_id, body.investigation)
 
     @app.get("/api/knowledge")
-    def knowledge(query: str, limit: int = 8):
+    def knowledge(query: str, limit: Limit = 8):
         return q.search_knowledge(query, min(limit, 20))
 
     @app.get("/api/settings")
@@ -422,7 +433,7 @@ def create_app(store: Store | None = None) -> FastAPI:
         return store.apply_retention()
 
     @app.get("/api/audit")
-    def audit(limit: int = 100):
+    def audit(limit: Limit = 100):
         return store.rows("SELECT at, kind, detail FROM audit ORDER BY n DESC LIMIT ?", min(limit, 500))
 
     @app.post("/api/backup")
@@ -462,9 +473,7 @@ def create_app(store: Store | None = None) -> FastAPI:
     if (dist / "index.html").exists():
         app.mount("/assets", StaticFiles(directory=dist / "assets"), name="assets")
 
-        @app.get("/{path:path}", include_in_schema=False)
-        def spa(path: str):
-            if path.startswith("api/"):
-                raise HTTPException(404, "no such endpoint")
+        @app.get("/", include_in_schema=False)  # the dashboard uses hash routes, so no other path is needed
+        def index():
             return FileResponse(dist / "index.html")
     return app

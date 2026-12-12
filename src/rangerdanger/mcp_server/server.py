@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import functools
 import os
+from typing import Any
 
 from mcp.server import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
@@ -46,7 +47,7 @@ def build_server(store: Store, simulation: bool = True) -> MCPServer:
 
     @server.tool(annotations=write)
     @_guard
-    def sim_generate_fault_session(scenario_id: str, seed: int = 1, duration_s: float | None = None) -> dict:
+    def sim_generate_fault_session(scenario_id: str, seed: int = 1, duration_s: float | None = None) -> dict[str, Any]:
         """SIMULATION ONLY. Record a synthetic session on the simulated vehicle and return its findings."""
         if scenario_id not in SCENARIOS:
             raise KeyError(f"unknown scenario {scenario_id}; see list_simulation_scenarios")
@@ -58,7 +59,7 @@ def build_server(store: Store, simulation: bool = True) -> MCPServer:
 
     @server.tool(annotations=write)
     @_guard
-    def sim_replay_session(session_id: str) -> dict:
+    def sim_replay_session(session_id: str) -> dict[str, Any]:
         """SIMULATION ONLY. Repeat a synthetic session with the same scenario and seed as a new recording."""
         s = Queries(store).session(session_id)
         if not s["synthetic"]:

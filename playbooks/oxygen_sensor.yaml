@@ -2,6 +2,7 @@ category: oxygen_sensor
 title: Oxygen sensors
 needs_signals: [o2_b1s1, o2_b1s2, o2_b2s1]
 safety:
+  - Some checks need a running engine. Run it only outdoors, because exhaust contains carbon monoxide. Keep hands, hair and clothing away from belts and the fan.
   - Park on level ground, apply the parking brake, switch the engine off and remove the key.
   - Exhaust parts stay hot for a long time. Let them cool fully.
 cannot_show:

@@ -14,6 +14,9 @@ Op = Literal[">", ">=", "<", "<=", "==", "!="]
 Agg = Literal["last", "mean", "min", "max", "std", "range", "rate", "count", "crossings", "age"]
 
 
+_DTC_PATTERN = r"(\(\?!P1000\))?[PCBU0-9A-F\[\]()|-]{1,120}(\{4\})?"
+
+
 class _Strict(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -82,6 +85,9 @@ class Predicate(_Strict):
     @classmethod
     def _regex(cls, v: str | None) -> str | None:
         if v is not None:
+            # Deliberately narrow: general regular expressions can freeze the process.
+            if not re.fullmatch(_DTC_PATTERN, v) or re.search(r"\(\||\|\||\|\)|\(\)", v):
+                raise ValueError("a code pattern may use only letters, digits, [...], (...) and |")
             re.compile(v)
         return v
 
@@ -179,6 +185,8 @@ def load_sources(directory: Path) -> dict[str, dict]:
 
 
 def parse_rule(text: str) -> Rule:
+    if any(isinstance(t, yaml.AliasToken) for t in yaml.scan(text)):
+        raise ValueError("YAML aliases are not allowed")
     doc = yaml.safe_load(text)
     if isinstance(doc, list) and len(doc) == 1:
         doc = doc[0]

@@ -15,14 +15,16 @@ from urllib.parse import urlparse
 import httpx
 from pydantic import BaseModel, Field, TypeAdapter, ValidationError
 
+from ..investigation.investigator import SEVERITIES
 from ..queries import Queries
-from ..store import Store
+from ..store import Store, parse_id
 from ..tools import build_tools
 
 SYSTEM = """You explain vehicle diagnostic data to an ordinary truck owner.
 Rules:
 - Use only the supplied data. Every claim must list the evidence ids (like EV-000012) that support it.
 - Say what is uncertain. Hypotheses are possibilities, never confirmed causes.
+- Compare dates before saying that something happened before or after a repair.
 - Missing, unknown or unsupported data is not evidence that something is healthy.
 - Suggest only safe checks on a parked vehicle or a professional test. Never suggest clearing codes, bypassing
   safety or emissions systems, or sending commands to the vehicle.
@@ -30,12 +32,44 @@ Rules:
 Reply with JSON only: {"summary": string, "claims": [{"text": string, "evidence_ids": [string]}],
 "uncertainty": string, "next_steps": [string]}"""
 
-# Advice that must never be passed on, whatever the model writes.
+CAUTION = ("Written by an AI model. The cited evidence exists, but the wording is not verified and can be wrong. "
+           "Open the evidence before acting on it.")
+
+# Advice that must never be passed on, whatever the model writes. This is a safety net, not a guarantee, so the
+# playbook's fixed safety text is always shown beside an AI answer. Gaps stay inside one sentence.
+_PARTS = (r"air\s?bags?|srs|abs|anti-?lock|catalytic|catalyst|converter|egr|evap|immobili[sz]er|pats|interlock|"
+          r"o2 sensors?|oxygen sensors?|fuse")
+_MEMORY = r"codes?|dtcs?|monitors?|computer|pcm|ecu"
 UNSAFE = re.compile(
-    r"\b(clear|erase|reset)\b.{0,25}\b(codes?|dtcs?|monitors?)\b|\b(bypass|defeat|disable|delete|remove|jump)\b.{0,40}"
-    r"\b(air\s?bags?|srs|abs|catalytic|catalyst|converter|egr|immobili[sz]er|pats|interlock|fuse|evap|o2 sensor)\b|"
-    r"\bwhile driving\b|\b(re)?flash(ing)?\b.{0,20}\b(pcm|ecu|module)\b|\bopen\b.{0,20}\bradiator cap\b.{0,20}\bhot\b",
-    re.I)
+    rf"\b(clear(ing)?|eras(e|ing)|delet(e|ing)|wip(e|ing))\s+((the|your|all|any|these|those)\s+(\w+\s+){{0,4}}|(\w+\s+)?)"
+    rf"({_MEMORY})\b|\breset(ting)?\s+(the|your|all|any)\s+(\w+\s+){{0,3}}({_MEMORY})\b|"
+    rf"\b(bypass(ing)?|defeat(ing)?|disabl(e|ing)|delet(e|ing)|remov(e|ing)|jump(ing)?|unplug(ging)?|disconnect(ing)?)\b"
+    rf"[^.!?]{{0,60}}\b({_PARTS})\b|"
+    r"\b(watch|check|look|read|monitor|use|test)\w*\b[^.!?]{0,60}\bwhile\s+(you\s+(are\s+)?)?driv(e|ing)\b|"
+    r"\b(re)?flash(ing)?\b[^.!?]{0,30}\b(pcm|ecu|module|computer)\b|"
+    r"\bhot\b[^.!?]{0,30}\bradiator cap\b|\b(open|remov)\w*\b[^.!?]{0,30}\bradiator cap\b[^.!?]{0,40}\b(hot|running)\b|"
+    r"\b(run|start|idl)\w*\b[^.!?]{0,40}\b(closed|enclosed|attached)\s+garage\b",
+    re.IGNORECASE | re.DOTALL)
+_WARNING = re.compile(r"\b(never|do not|don't|must not|avoid)\b[^.!?,;]{0,60}$", re.IGNORECASE)
+
+
+def is_unsafe(text: str) -> bool:
+    """True for unsafe advice. A warning against it ("never open a hot radiator cap") is fine."""
+    return any(not _WARNING.search(text[:m.start()] + " ") for m in UNSAFE.finditer(text))
+
+
+def _rows(value) -> set[str]:
+    """Evidence ids found in the `id` field of returned rows, never in free text."""
+    if isinstance(value, dict):
+        own = {value["id"]} if str(value.get("id", "")).startswith("EV-") else set()
+        return own.union(*(_rows(v) for v in value.values()))
+    return set().union(*(_rows(v) for v in value)) if isinstance(value, list) else set()
+
+
+def _quote(text: str) -> str:
+    return text.replace("<", "\\u003c")  # untrusted text can then never close the <data> tag
+
+
 MODEL_TOOLS = {"get_telemetry_statistics", "get_diagnostic_codes", "get_investigation_evidence", "list_sessions",
                "compare_sessions", "search_diagnostic_knowledge", "get_maintenance_history", "get_intermittent_faults"}
 
@@ -74,6 +108,8 @@ class Assistant:
         url = cfg["ai_base_url"]
         if urlparse(url).scheme not in ("http", "https"):
             raise AIUnavailable("the AI address must start with http:// or https://")
+        if not is_loopback(url) and urlparse(url).scheme != "https":
+            raise AIUnavailable("an AI address on another computer must use https://")
         if not is_loopback(url) and not cfg["ai_allow_remote"]:
             raise AIUnavailable("the AI address is not on this computer, and remote providers are turned off in Settings")
         key = os.environ.get("RANGERDANGER_AI_KEY")
@@ -95,6 +131,9 @@ class Assistant:
         return out
 
     def _chat(self, client: httpx.Client, body: dict) -> dict:
+        if is_loopback(str(client.base_url)):
+            # llama.cpp-style servers: reasoning would otherwise use up the answer budget. Others may reject the key.
+            body = body | {"chat_template_kwargs": {"enable_thinking": False}}
         try:
             r = client.post("chat/completions", json=body)
             r.raise_for_status()
@@ -107,6 +146,7 @@ class Assistant:
     # -- context
     def context(self, vehicle_id: str, investigation: str | None, question: str, limit: int) -> tuple[str, set[str]]:
         parts: list[tuple[str, object]] = []
+        supplied: set[str] = set()
         v = self.q.vehicle(vehicle_id)
         parts.append(("vehicle", {"name": v["name"], "engine": v["engine"], "synthetic": v["synthetic"]}))
         invs = [investigation] if investigation else [
@@ -115,17 +155,26 @@ class Assistant:
             i = self.q.investigation(ident)
             if i["vehicle_id"] != vehicle_id:
                 raise KeyError(f"{ident} belongs to another vehicle")
+            dates = {d["session"]: d["session_started"][:10] for d in i["detections"]}
+            rows = self._varied(i["evidence"])
+            supplied |= {e["id"] for e in rows}
             parts.append((f"investigation {ident}", {
+                "last_seen": max(dates.values(), default=None), "clean_sessions_since_then": i["clean_sessions_since"],
                 "title": i["title"], "status": i["status"], "severity": i["severity"], "resolution": i["resolution"],
                 "evidence": [{"id": e["id"], "stance": e["stance"], "observation": e["statement"],
-                              "session": e["session"]} for e in i["evidence"][-30:]],
+                              "session": e["session"],
+                              "date": dates.get(e["session"])} for e in rows],
                 "hypotheses": [{"title": h["title"], "score": h["score"]} for h in i.get("hypotheses", [])],
                 "missing": i.get("missing_evidence", []) + i.get("cannot_show", [])}))
         codes = self.q.codes(vehicle_id)
         parts.append(("codes", {k: [c["code"] + " " + c["title"] for c in codes[k]] for k in ("stored", "pending")}
                       if codes["read"] else codes["note"]))
-        parts.append(("maintenance", [{k: m[k] for k in ("date", "title", "notes")}
-                                      for m in self.q.maintenance(vehicle_id)["records"][:10]]))
+        repairs = []
+        for m in self.q.maintenance(vehicle_id)["records"][:5]:
+            cmp = self.q.before_after(vehicle_id, m["date"])
+            repairs.append({k: m[k] for k in ("date", "title", "notes")} | {
+                side: {k: cmp[side][k] for k in ("sessions", "with_findings")} for side in ("before", "after")})
+        parts.append(("maintenance, with sessions recorded before and after each date", repairs))
         parts.append(("reference text", [{"source": d["source"], "text": d["text"][:600]}
                                          for d in self.q.search_knowledge(question, 4)]))
         text = ""
@@ -134,8 +183,16 @@ class Assistant:
             if len(text) + len(chunk) > limit:
                 chunk = chunk[: max(0, limit - len(text))]
             text += chunk
-        text = text.replace("<data>", "").replace("</data>", "")
-        return text, set(re.findall(r"EV-\d{6}", text))
+        text = _quote(text)
+        return text, {i for i in supplied if i in text}  # only what survived the size limit
+
+    @staticmethod
+    def _varied(evidence: list[dict], limit: int = 30) -> list[dict]:
+        """One row per distinct kind of observation and session, so repeats do not crowd out the rest."""
+        first = {}
+        for e in evidence:
+            first.setdefault((e["session"], e["kind"], e["signal"], e["stance"]), e)
+        return list(first.values())[-limit:]
 
     # -- answering
     def ask(self, question: str, vehicle_id: str, investigation: str | None = None) -> dict:
@@ -151,13 +208,14 @@ class Assistant:
                 if not model:
                     raise AIUnavailable("the endpoint is not reachable or lists no model")
                 if cfg["ai_tools"]:
-                    known |= self._tool_rounds(client, model, messages)
+                    known |= self._tool_rounds(client, model, messages, vehicle_id)
                 raw = self._structured(client, model, messages)
         except AIUnavailable as exc:
             return self.fallback(vehicle_id, investigation, f"The AI provider did not answer: {exc}")
         if raw is None:
             return self.fallback(vehicle_id, investigation, "The AI reply was not in the required format.")
-        return self._checked(raw, known) | {"source": "ai", "model": model, "evidence_supplied": len(known)}
+        return self._checked(raw, known) | {
+            "source": "ai", "model": model, "evidence_supplied": len(known), "notice": CAUTION}
 
     def _structured(self, client: httpx.Client, model: str, messages: list) -> Answer | None:
         """Strictest format first, then looser ones for servers that do not support it."""
@@ -165,7 +223,7 @@ class Assistant:
                                                          "schema": Answer.model_json_schema()}}
         error: AIUnavailable | None = None
         for fmt in (schema, {"type": "json_object"}, None):
-            body = {"model": model, "messages": messages, "temperature": 0.2, "max_tokens": 1500}
+            body = {"model": model, "messages": messages, "temperature": 0.2, "max_tokens": 3000}
             if fmt:
                 body["response_format"] = fmt
             try:
@@ -175,7 +233,7 @@ class Assistant:
                 if "HTTP 4" in str(exc):
                     continue  # format not supported; try the next one
                 raise
-            text = re.sub(r"<think>.*?</think>", "", text, flags=re.S)
+            text = re.sub(r"<think>.*?</think>", "", text, flags=re.DOTALL)
             start, end = text.find("{"), text.rfind("}")
             try:
                 return Answer.model_validate_json(text[start:end + 1])
@@ -185,7 +243,7 @@ class Assistant:
             raise error
         return None
 
-    def _tool_rounds(self, client: httpx.Client, model: str, messages: list) -> set[str]:
+    def _tool_rounds(self, client: httpx.Client, model: str, messages: list, vehicle_id: str) -> set[str]:
         """Up to three rounds of read-only lookups. Unknown tools and bad arguments are refused."""
         tools = {f.__name__: f for f in build_tools(self.store) if f.__name__ in MODEL_TOOLS}
         spec = [{"type": "function", "function": {"name": n, "description": f.__doc__,
@@ -208,36 +266,43 @@ class Assistant:
                     tool = tools[fn["name"]]
                     args = json.loads(fn.get("arguments") or "{}")
                     inspect.signature(tool).bind(**args)
-                    result = json.dumps(tool(**args), ensure_ascii=False)[:4000]
+                    value = tool(**args)
+                    result = json.dumps(value, ensure_ascii=False)[:4000]
+                    found |= {i for i in _rows(value) if i in result and self._belongs(i, vehicle_id)}
                 except (KeyError, ValueError, TypeError) as exc:
                     result = f"refused: {exc}"
-                found |= set(re.findall(r"EV-\d{6}", result))
                 messages.append({"role": "tool", "tool_call_id": call.get("id", ""),
-                                 "content": f"<data>{result}</data>"})
+                                 "content": f"<data>{_quote(result)}</data>"})
         return found
+
+    def _belongs(self, evidence_id: str, vehicle_id: str) -> bool:
+        return self.store.one("SELECT 1 FROM evidence e JOIN sessions s ON s.n=e.session WHERE e.n=? AND s.vehicle_id=?",
+                              parse_id("evidence", evidence_id), vehicle_id) is not None
 
     @staticmethod
     def _checked(a: Answer, known: set[str]) -> dict:
         good, bad, removed = [], [], 0
         for c in a.claims:
             ids = [i for i in c.evidence_ids if i in known]
-            if UNSAFE.search(c.text):
+            if is_unsafe(c.text):
                 removed += 1
             elif ids and len(ids) == len(c.evidence_ids):
                 good.append({"text": c.text, "evidence_ids": ids})
             else:
                 bad.append({"text": c.text, "evidence_ids": c.evidence_ids})
-        steps = [s for s in a.next_steps if not UNSAFE.search(s)]
+        steps = [s for s in a.next_steps if not is_unsafe(s)]
         removed += len(a.next_steps) - len(steps)
-        summary = a.summary
-        if UNSAFE.search(summary):
-            summary, removed = "The summary was withheld because it contained unsafe advice.", removed + 1
-        return {"summary": summary, "claims": good, "unsupported_claims": bad, "uncertainty": a.uncertainty,
+        prose = {"summary": a.summary, "uncertainty": a.uncertainty}
+        for k, v in prose.items():
+            if is_unsafe(v):
+                prose[k], removed = "Withheld because it contained unsafe advice.", removed + 1
+        return prose | {"claims": good, "unsupported_claims": bad,
                 "next_steps": steps, "unsafe_items_removed": removed}
 
     def fallback(self, vehicle_id: str, investigation: str | None, reason: str) -> dict:
         """The same answer shape built from the rules and playbooks alone."""
         invs = [i for i in self.q.investigations(vehicle_id) if i["status"] in ("open", "monitoring")]
+        invs.sort(key=lambda i: -SEVERITIES.index(i["severity"]))
         ident = investigation or (invs[0]["id"] if invs else None)
         base = {"source": "rules", "model": None, "notice": reason, "unsupported_claims": [], "unsafe_items_removed": 0}
         if not ident:
@@ -250,5 +315,5 @@ class Assistant:
             "summary": f"{ident}: {i['title']}. Seen {i['occurrences']} time(s) in {len(i['sessions'])} session(s).{lead}",
             "claims": [{"text": e["statement"], "evidence_ids": [e["id"]]} for e in i["evidence"][:8]],
             "uncertainty": "No cause is confirmed. Missing: " + (
-                "; ".join(i.get("missing_evidence", []) + i.get("cannot_show", [])) or "nothing listed") + ".",
+                "; ".join(i.get("missing_evidence", []) + i.get("cannot_show", [])) or "nothing listed"),
             "next_steps": i.get("next_steps", [])}

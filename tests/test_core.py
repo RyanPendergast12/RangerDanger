@@ -41,3 +41,15 @@ def test_scenario_triggers_expected_rules(sid, tmp_path):
     for inv in q.investigations():
         assert q.investigation(inv["id"])["evidence"]
     assert "SYNTHETIC" in reports.html(reports.build(q, vehicle_id="sim-ranger", session=session.id))
+
+
+def test_voltage_dips_do_not_blame_the_alternator(tmp_path):
+    """Regression: brief dips used to pull the averages down and rank the alternator level with a bad connection."""
+    store = Store(tmp_path / "t.db")
+    runner, q = Runner(store), Queries(store)
+    for seed in (104, 106, 108):
+        runner.simulate("intermittent_electrical", seed=seed)
+    inv = next(i for i in q.investigations() if i["category"] == "electrical")
+    ranked = [h["id"] for h in q.investigation(inv["id"])["hypotheses"]]
+    assert ranked[0] == "poor_connection"
+    assert ranked[-1] == "charging_fault"

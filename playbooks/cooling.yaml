@@ -2,6 +2,7 @@ category: cooling
 title: Cooling system
 needs_signals: [coolant_temp, rpm, speed]
 safety:
+  - Some checks need a running engine. Run it only outdoors, because exhaust contains carbon monoxide. Keep hands, hair and clothing away from belts and the fan.
   - If the engine is overheating, pull over when safe and switch it off. Do not keep driving.
   - Never open the radiator cap or coolant bottle while the engine is hot. Scalding coolant can burst out.
 cannot_show:

@@ -3,12 +3,19 @@ from __future__ import annotations
 
 import argparse
 import json
+import socket
 import sys
 import threading
 import webbrowser
 
 from . import __version__, config
 from .store import Store
+
+
+def _port_in_use() -> bool:
+    with socket.socket() as s:
+        s.settimeout(1)
+        return s.connect_ex((config.HOST, config.PORT)) == 0
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -40,6 +47,9 @@ def main(argv: list[str] | None = None) -> int:
         mcp_main()
         return 0
 
+    if a.cmd == "serve" and _port_in_use():  # checked first: a second server would close the first one's session
+        print(f"Port {config.PORT} is already in use. RangerDanger may already be running.", file=sys.stderr)
+        return 3
     store = Store(config.db_path())
     if a.cmd == "backup":
         from .store import now_iso

@@ -32,3 +32,25 @@ reference_values:
   - {signal: engine_load, condition: Hot idle, "4.0L": 10-25, "3.0L": 17-21, unit: "%"}
   - {signal: adapter_voltage, condition: Engine running, "4.0L": 13-15, "3.0L": 13-15, unit: V}
   - {signal: coolant_temp, condition: Thermostat starts to open, "4.0L": "90", "3.0L": "90", unit: "°C"}
+# Test names from Ford's 2004 OBD summary. Units and scaling are left out because they are unverified on this truck.
+mode06_tests:
+  "01": Upstream O2 sensor amplitude
+  "03": O2 sensor switch point
+  "04": O2 heater current
+  "10": Catalyst monitor
+  "26": EVAP test
+  "27": EVAP test
+  "28": EVAP test
+  "2A": EVAP test
+  "2B": EVAP test
+  "2C": EVAP test
+  "2D": EVAP test
+  "42": EGR DPFE hose
+  "45": EGR stuck open
+  "49": EGR flow
+  "4B": EGR vacuum regulator duty
+  "50": Total misfire rate
+  "53": Misfire by cylinder
+  "54": Highest misfire, catalyst type
+  "55": Highest misfire, emissions type
+  "56": Misfire test cylinder events
