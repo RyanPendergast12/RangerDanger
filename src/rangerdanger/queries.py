@@ -70,7 +70,7 @@ class Queries:
     # -- sessions and telemetry
     def sessions(self, vehicle_id: str | None = None, limit: int = 50) -> list[dict]:
         rows = self.s.rows("SELECT * FROM sessions WHERE vehicle_id=COALESCE(?,vehicle_id) ORDER BY started_at DESC "
-                           "LIMIT ?", vehicle_id, min(limit, 500))
+                           "LIMIT ?", vehicle_id, max(1, min(limit, 500)))
         out = []
         for r in rows:
             caps, summary = r.pop("capabilities"), r.pop("summary") or {}
@@ -161,7 +161,7 @@ class Queries:
     def events(self, vehicle_id: str | None, kind: str | None, limit: int = 200) -> list[dict]:
         rows = self.s.rows("SELECT e.session, e.t, e.kind, e.data, s.started_at FROM events e JOIN sessions s "
                            "ON s.n=e.session WHERE s.vehicle_id=COALESCE(?,s.vehicle_id) AND e.kind=COALESCE(?,e.kind) "
-                           "ORDER BY s.started_at DESC, e.t DESC LIMIT ?", vehicle_id, kind, min(limit, 1000))
+                           "ORDER BY s.started_at DESC, e.t DESC LIMIT ?", vehicle_id, kind, max(1, min(limit, 1000)))
         return [{"session": public_id("sessions", r["session"]), "t": r["t"], "kind": r["kind"], "data": r["data"],
                  "session_started": r["started_at"]} for r in rows]
 
@@ -215,7 +215,7 @@ class Queries:
         rows = self.s.rows("SELECT d.*, s.started_at session_started, s.synthetic FROM detections d JOIN sessions s "
                            "ON s.n=d.session WHERE d.vehicle_id=COALESCE(?,d.vehicle_id) "
                            "AND d.session=COALESCE(?,d.session) AND d.status=COALESCE(?,d.status) "
-                           "ORDER BY s.started_at DESC, d.n DESC LIMIT ?", vehicle_id, n, status, min(limit, 1000))
+                           "ORDER BY s.started_at DESC, d.n DESC LIMIT ?", vehicle_id, n, status, max(1, min(limit, 1000)))
         return [present("detections", r) for r in rows]
 
     def detection(self, ident: str) -> dict:

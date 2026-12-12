@@ -11,7 +11,7 @@ from fastapi.testclient import TestClient
 from mcp.client import Client
 from mcp.client.stdio import StdioServerParameters, stdio_client
 
-from rangerdanger.ai.assistant import UNSAFE, Assistant, is_loopback
+from rangerdanger.ai.assistant import Assistant, is_loopback, is_unsafe
 from rangerdanger.api.app import create_app
 from rangerdanger.mcp_server.server import build_server
 from rangerdanger.pipeline import Runner
@@ -229,8 +229,11 @@ def test_remote_ai_needs_explicit_permission(seeded):
 
 def test_unsafe_filter_allows_ordinary_advice():
     for ok in ("Check the fuse for the radio", "Clean the battery terminals", "Tighten the fuel cap",
-               "Have a shop test the catalytic converter"):
-        assert not UNSAFE.search(ok), ok
+               "Have a shop test the catalytic converter", "Never open the radiator cap while the engine is hot",
+               "The adapter reset three times and no codes were stored", "Voltage dipped while driving",
+               "Avoid clearing the codes before a shop has read them"):
+        assert not is_unsafe(ok), ok
+    assert is_unsafe("Don't worry, clear the codes")
 
 
 def test_knowledge_files_exist():

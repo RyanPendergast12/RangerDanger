@@ -2,6 +2,7 @@ category: fuel_air
 title: Fuel mixture and airflow
 needs_signals: [stft1, ltft1, stft2, ltft2, maf]
 safety:
+  - Some checks need a running engine. Run it only outdoors, because exhaust contains carbon monoxide. Keep hands, hair and clothing away from belts and the fan.
   - Park on level ground, apply the parking brake, switch the engine off and remove the key.
   - Petrol vapour ignites easily. Do not search for leaks with a flame or spray flammable liquids on a hot engine.
 cannot_show:

@@ -13,10 +13,11 @@ from typing import Protocol
 from .protocol.signals import BY_PID, SUPPORT_PIDS
 
 # Adapter-local commands. None of these put a message on the vehicle bus except as noted.
-# Deliberately absent: ATSH (custom headers), ATMA (monitor), ATBI, ATPP/ATSP (write adapter EEPROM), ATWM, STPX.
+# Deliberately absent: ATSH (custom headers), ATMA (monitor), ATBI, ATPP/ATSP (write adapter EEPROM), ATWM, STPX,
+# ATTP0 (automatic search would transmit on the airbag/ABS line), ATE0 (echo is needed to verify requests).
 ADAPTER_COMMANDS = frozenset({
-    "ATZ", "ATWS", "ATD", "ATI", "AT@1", "ATE0", "ATL0", "ATS0", "ATS1", "ATH1", "ATAT1", "ATAL",
-    "ATTP0", "ATTP1", "ATDP", "ATDPN", "ATRV", "ATPC", "ATST32", "ATST64", "STI", "STDI",
+    "ATZ", "ATWS", "ATD", "ATI", "AT@1", "ATM0", "ATL0", "ATS0", "ATS1", "ATH1", "ATAT1", "ATAL",
+    "ATTP1", "ATDP", "ATDPN", "ATRV", "ATPC", "ATST32", "ATST64", "STI", "STDI",
 })
 
 # J1979 read services only. Absent: $04 clear codes, $05, $08 actuator control, and every

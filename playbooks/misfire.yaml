@@ -2,6 +2,7 @@ category: misfire
 title: Misfire
 needs_signals: [rpm, engine_load, stft1, ltft1]
 safety:
+  - Some checks need a running engine. Run it only outdoors, because exhaust contains carbon monoxide. Keep hands, hair and clothing away from belts and the fan.
   - Park on level ground, apply the parking brake, switch the engine off and remove the key.
   - If the check engine light flashes, reduce speed and stop soon. Unburned fuel can overheat the catalyst.
   - Ignition parts carry dangerous voltage. Do not touch them with the engine running.

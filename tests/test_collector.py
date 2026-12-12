@@ -149,8 +149,10 @@ class FakeSerial:
     def reset_input_buffer(self): self.buf = b""
 
     def write(self, data):
-        cmd = data.strip().decode()
-        self.buf = f"{cmd}\r\rELM327 v1.4b\r\r>".encode() if self.rate == self.good_rate else b"\xf8\x00"
+        if self.rate != self.good_rate:
+            self.buf = b"\xf8\x00"
+        else:
+            self.buf += data + (b"\rELM327 v1.4b\r\r>" if data == b"\r" else b"")
 
     def read(self, n):
         out, self.buf = self.buf[:n], self.buf[n:]

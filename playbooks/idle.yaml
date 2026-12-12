@@ -2,8 +2,9 @@ category: idle
 title: Idle quality and stalling
 needs_signals: [rpm, throttle, maf]
 safety:
+  - Some checks need a running engine. Run it only outdoors, because exhaust contains carbon monoxide. Keep hands, hair and clothing away from belts and the fan.
   - Park on level ground, apply the parking brake, switch the engine off and remove the key.
-  - A truck that stalls in traffic loses power steering assistance. Avoid driving until it is understood.
+  - A truck that stalls in traffic loses power steering and brake assistance. Avoid driving until it is understood.
 cannot_show:
   - Idle air valve position, which needs Ford-specific data this release does not request.
 hypotheses:

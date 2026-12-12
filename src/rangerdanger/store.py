@@ -57,7 +57,7 @@ def parse_id(table: str, value: str | int) -> int:
     if isinstance(value, int):
         return value
     prefix, _, num = value.rpartition("-")
-    if prefix not in ("", PREFIX[table]) or not num.isdigit():
+    if prefix not in ("", PREFIX[table]) or not num.isdigit() or len(num) > 12:
         raise KeyError(f"{value!r} is not a {table} id")
     return int(num)
 
@@ -71,6 +71,7 @@ class Store:
         with self.lock:
             self.db.execute("PRAGMA journal_mode=WAL")
             self.db.execute("PRAGMA synchronous=NORMAL")
+            self.db.execute("PRAGMA secure_delete=ON")  # overwrite deleted rows instead of leaving them readable
             self.db.executescript(SCHEMA)
             for vid, name, syn in ((REAL_VEHICLE, "2004 Ford Ranger Edge 4x4", 0),
                                    (SIM_VEHICLE, "Simulated Ranger", 1)):
@@ -169,6 +170,8 @@ class Store:
             self.run(f"DELETE FROM {table} WHERE vehicle_id=?", vehicle_id)
         self.run("UPDATE vehicles SET vin_masked=NULL, odometer_km=NULL WHERE id=?", vehicle_id)
         self.audit("vehicle_data_deleted", vehicle_id)
+        with self.lock:
+            self.db.execute("PRAGMA wal_checkpoint(TRUNCATE)")
         return len(ids)
 
     def backup(self, dest: Path) -> None:

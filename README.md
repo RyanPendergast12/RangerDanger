@@ -8,7 +8,7 @@ dashboard yet, and nothing has been tested on a real truck.**
 uv sync
 uv run rangerdanger simulate intermittent_electrical   # record a synthetic fault and list its findings
 uv run rangerdanger seed-history                       # two weeks of synthetic history
-uv run rangerdanger serve --no-browser                 # API on http://127.0.0.1:8420/docs
+uv run rangerdanger serve --no-browser                 # API on http://127.0.0.1:8420
 uv run rangerdanger mcp                                # MCP server on stdio
 uv run pytest
 ```

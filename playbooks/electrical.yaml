@@ -2,6 +2,7 @@ category: electrical
 title: Electrical supply and charging
 needs_signals: [adapter_voltage, module_voltage]
 safety:
+  - Some checks need a running engine. Run it only outdoors, because exhaust contains carbon monoxide. Keep hands, hair and clothing away from belts and the fan.
   - Park on level ground, apply the parking brake, switch the engine off and remove the key.
   - Batteries give off explosive gas. Keep sparks and flames away, wear eye protection, and remove the negative cable first and refit it last.
 cannot_show:

@@ -25,6 +25,10 @@ class Sink(Protocol):
     def tick(self, t: float) -> None: ...
 
 
+class _Stopped(Exception):
+    """The user asked to stop."""
+
+
 class Collector:
     def __init__(self, open_transport: Callable[[], GuardedTransport], clock, sink: Sink,
                  stop: threading.Event | None = None, read_vin: bool = True) -> None:
@@ -37,7 +41,7 @@ class Collector:
         self.caps: dict = {}
         self.silent = 0
         self.engine_started: float | None = None
-        self.engine_off_since: float | None = None
+        self.last_running: float | None = None
         self.last_dtc: dict | None = None
         self.stored_count: int | None = None
         self._quiet: dict[int, tuple[int, float]] = {}
@@ -45,6 +49,8 @@ class Collector:
 
     # -- requests
     def _ask(self, cmd: str, timeout: float = 2.0) -> str:
+        if self.stop.is_set():
+            raise _Stopped
         reply, latency = self.link.send(cmd, timeout)
         self.sink.frame(self.clock.now(), cmd, "(VIN reply redacted)" if cmd == "0902" else reply, latency)
         if not cmd.startswith(("AT", "ST")):
@@ -84,31 +90,27 @@ class Collector:
         identity = self._ask("ATI").strip()
         sti = self._ask("STI").strip()
         self._ask("ATTP1")  # J1850 PWM first; "try" does not write the adapter EEPROM
-        auto = False
+        self.protocol = "1"
         try:
-            self.protocol = "1"
             self._obd("0100", 10)
-        except obd.ProtocolError:
+        except obd.ProtocolError as exc:
             volts = self._voltage()
             if volts is not None and volts < 6:  # USB adapters answer on USB power alone
                 raise LinkError(f"the adapter works but sees only {volts:.1f} V from the truck; "
                                 "check that it is seated in the OBD port") from None
-            self._ask("ATTP0")
-            auto = True
-            self._ask("0100", 10)  # let the adapter search; checked below
+            # No automatic protocol search: it would transmit on the airbag/ABS line and the cluster's CAN bus.
+            raise LinkError(f"the truck did not answer on J1850 PWM ({exc}); check that the key is ON") from None
         number = self._ask("ATDPN").strip().upper().removeprefix("A")
         self.protocol = number[:1] or "0"
-        if auto:
-            self._obd("0100", 10)  # raises unless the vehicle really answers on the protocol that was found
         if not self.supported:
             self._discover()
             self.caps["adapter"] = {"identity": identity, "stn": None if "?" in sti else sti,
-                                    "protocol_number": self.protocol, "protocol_auto": auto,
+                                    "protocol_number": self.protocol,
                                     "link": self.link.description}
         self.sink.connected(self.caps)
 
     def _init_adapter(self) -> None:
-        for cmd in ("ATE0", "ATL0", "ATS1", "ATH1", "ATAT1"):
+        for cmd in ("ATM0", "ATL0", "ATS1", "ATH1", "ATAT1"):
             self._ask(cmd)
 
     def _discover(self) -> None:
@@ -124,7 +126,10 @@ class Collector:
                     raise obd.ProtocolError("unable_to_connect", "vehicle did not answer the PID support request")
                 break
             for src, data in found:
-                self.supported |= signals.supported_from_bitmap(base, data)
+                try:
+                    self.supported |= signals.supported_from_bitmap(base, data)
+                except ValueError as exc:
+                    raise obd.ProtocolError("malformed", str(exc)) from exc
                 modules.setdefault(src, set()).add("Mode $01")
         if 0x1D in self.supported:  # four-bank O2 layout: $16/$17 are bank 2, $18+ mean something else here
             self.supported -= {0x18, 0x19}
@@ -202,16 +207,14 @@ class Collector:
 
     def _track_engine(self, t: float, rpm: float) -> None:
         if rpm > 400:
-            self.engine_off_since = None
+            self.last_running = t
             if self.engine_started is None:
                 self.engine_started = t
                 self.sink.event(t, "engine_started", {})
             self.sink.sample(t, "engine_on_s", t - self.engine_started)
-        else:
-            if self.engine_started is not None and rpm == 0:
-                self.engine_started = None
-                self.sink.event(t, "engine_stopped", {})
-            self.engine_off_since = t if self.engine_off_since is None else self.engine_off_since
+        elif self.engine_started is not None and rpm == 0:
+            self.engine_started = None
+            self.sink.event(t, "engine_stopped", {})
 
     def read_codes(self) -> None:
         result = {}
@@ -269,32 +272,34 @@ class Collector:
             self.sink.event(self.clock.now(), "mode06", {"results": results})
 
     def run(self, duration: float | None = None) -> str:
-        """Poll until stopped. Returns the reason polling ended."""
+        """Poll until stopped. Returns the reason polling ended. The port is always closed on the way out."""
         attempts = 0
-        while True:
-            try:
-                self.connect()
-                if attempts:  # only drops that recover count as intermittent; a key-off never comes back
-                    self.sink.event(self.clock.now(), "reconnected", {"attempts": attempts})
-                attempts = 0
-                return self._poll(duration)
-            except (LinkError, obd.ProtocolError) as exc:
-                attempts += 1
-                t = self.clock.now()
-                self.sink.event(t, "disconnect", {"detail": str(exc)[:200], "attempt": attempts})
-                self.sink.tick(t)
-                self._close()
-                if duration and t >= duration:
-                    return "completed"
-                if attempts > MAX_RECONNECTS:
-                    return "vehicle_stopped_answering" if self.supported else "never_connected"
-                for _ in range(min(2 ** (attempts - 1), 16) * 2):  # 1, 2, 4... s in stoppable slices
-                    if self.stop.is_set():
-                        return "stopped"
-                    self.clock.sleep(.5)
-            finally:
-                if self.stop.is_set():
+        try:
+            while True:
+                try:
+                    self.connect()
+                    if attempts:  # only drops that recover count as intermittent; a key-off never comes back
+                        self.sink.event(self.clock.now(), "reconnected", {"attempts": attempts})
+                    attempts = 0
+                    return self._poll(duration)
+                except (LinkError, obd.ProtocolError) as exc:
+                    attempts += 1
+                    t = self.clock.now()
+                    self.sink.event(t, "disconnect", {"detail": str(exc)[:200], "attempt": attempts})
+                    self.sink.tick(t)
                     self._close()
+                    if duration and t >= duration:
+                        return "completed"
+                    if attempts > MAX_RECONNECTS:
+                        return "vehicle_stopped_answering" if self.supported else "never_connected"
+                    for _ in range(min(2 ** (attempts - 1), 16) * 2):  # 1, 2, 4... s in stoppable slices
+                        if self.stop.is_set():
+                            return "stopped"
+                        self.clock.sleep(.5)
+        except _Stopped:
+            return "stopped"
+        finally:
+            self._close()
 
     def _poll(self, duration: float | None) -> str:
         fast = [p for p, s in BY_PID.items() if p in self.supported and s.tier == 1]
@@ -303,14 +308,14 @@ class Collector:
         next_dtc = next_ready = 0.0
         turn = 0
         self.silent = 0
+        # Counts from the first poll, so it also works when RPM never answers.
+        self.last_running = self.clock.now() if self.last_running is None else self.last_running
         self.read_mode06()
         while not self.stop.is_set():
             t = self.clock.now()
             if duration and t >= duration:
-                self._close()
                 return "completed"
-            if self.engine_off_since is not None and t - self.engine_off_since > ENGINE_OFF_LIMIT_S:
-                self._close()
+            if t - self.last_running > ENGINE_OFF_LIMIT_S:
                 return "engine_off_battery_saver"
             if self.silent >= MAX_SILENT_REPLIES:
                 raise LinkError(f"{self.silent} consecutive requests without a usable answer")
@@ -330,7 +335,6 @@ class Collector:
                 self.poll_pid(rare[(turn // 8) % len(rare)])
             turn += 1
             self.sink.tick(self.clock.now())
-        self._close()
         return "stopped"
 
     def _close(self) -> None:
