@@ -202,7 +202,9 @@ class Queries:
 
     def readiness(self, vehicle_id: str) -> dict:
         e, m = self._last_event(vehicle_id, "readiness"), self._last_event(vehicle_id, "mode06")
-        out = {"available": bool(e), "monitors": {}, "mode06": m["data"]["results"] if m else [],
+        names = (self.vehicle(vehicle_id)["profile_data"] or {}).get("mode06_tests", {})
+        results = [r | {"name": names.get(r["test"], "Unnamed test")} for r in m["data"]["results"]] if m else []
+        out = {"available": bool(e), "monitors": {}, "mode06": results,
                "mode06_note": "Raw values. Ford scaling is not applied because it is not verified."}
         return out | ({"session": e["session"], "at": e["session_started"]} | e["data"] if e else {})
 
