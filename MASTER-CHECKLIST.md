@@ -37,6 +37,6 @@ Updated 2026-12-12. **Tested** means an automated test or a recorded run covers 
 | Dashboard | All 21 screens on the real API, desktop and phone | Tested | 15 browser tests; screenshots in assets |
 | Dashboard | Screen reader and Vite dev proxy | Implemented | not tried |
 | Dashboard | Connecting an adapter from the Hardware manager | Hardware validation pending | only the empty state was checked |
-| CI | Windows and Linux, dashboard, audits, secret scan | In progress | first run is on the pull request |
+| CI | Windows and Linux, dashboard, audits, secret scan | Tested | all six jobs passed on pull request 1 |
 | Hardware | First connection to the truck | Hardware validation pending | adapter not bought |
 | Packaging | Installer or signed release | Not started | |
