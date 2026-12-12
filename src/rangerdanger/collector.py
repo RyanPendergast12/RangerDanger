@@ -95,9 +95,11 @@ class Collector:
                                 "check that it is seated in the OBD port") from None
             self._ask("ATTP0")
             auto = True
-            self._ask("0100", 10)  # let the adapter search; parsed again below
+            self._ask("0100", 10)  # let the adapter search; checked below
         number = self._ask("ATDPN").strip().upper().removeprefix("A")
         self.protocol = number[:1] or "0"
+        if auto:
+            self._obd("0100", 10)  # raises unless the vehicle really answers on the protocol that was found
         if not self.supported:
             self._discover()
             self.caps["adapter"] = {"identity": identity, "stn": None if "?" in sti else sti,
@@ -285,7 +287,7 @@ class Collector:
                 if duration and t >= duration:
                     return "completed"
                 if attempts > MAX_RECONNECTS:
-                    return "vehicle_stopped_answering"
+                    return "vehicle_stopped_answering" if self.supported else "never_connected"
                 for _ in range(min(2 ** (attempts - 1), 16) * 2):  # 1, 2, 4... s in stoppable slices
                     if self.stop.is_set():
                         return "stopped"

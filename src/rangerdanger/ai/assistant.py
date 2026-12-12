@@ -118,7 +118,7 @@ class Assistant:
             parts.append((f"investigation {ident}", {
                 "title": i["title"], "status": i["status"], "severity": i["severity"], "resolution": i["resolution"],
                 "evidence": [{"id": e["id"], "stance": e["stance"], "observation": e["statement"],
-                              "session": e["session"]} for e in i["evidence"][-30:]],
+                              "session": e["session"]} for e in self._varied(i["evidence"])],
                 "hypotheses": [{"title": h["title"], "score": h["score"]} for h in i.get("hypotheses", [])],
                 "missing": i.get("missing_evidence", []) + i.get("cannot_show", [])}))
         codes = self.q.codes(vehicle_id)
@@ -136,6 +136,14 @@ class Assistant:
             text += chunk
         text = text.replace("<data>", "").replace("</data>", "")
         return text, set(re.findall(r"EV-\d{6}", text))
+
+    @staticmethod
+    def _varied(evidence: list[dict], limit: int = 30) -> list[dict]:
+        """One row per distinct kind of observation and session, so repeats do not crowd out the rest."""
+        first = {}
+        for e in evidence:
+            first.setdefault((e["session"], e["kind"], e["signal"], e["stance"]), e)
+        return list(first.values())[-limit:]
 
     # -- answering
     def ask(self, question: str, vehicle_id: str, investigation: str | None = None) -> dict:
