@@ -1,0 +1,32 @@
+category: oxygen_sensor
+title: Oxygen sensors
+needs_signals: [o2_b1s1, o2_b1s2, o2_b2s1]
+safety:
+  - Park on level ground, apply the parking brake, switch the engine off and remove the key.
+  - Exhaust parts stay hot for a long time. Let them cool fully.
+cannot_show:
+  - True switching speed. Polling is far slower than the sensor.
+hypotheses:
+  - id: o2_sensor
+    title: Worn or failed sensor, or its heater
+    prior: 0.32
+    supports:
+      - {because: The sensor stayed on one side, weight: 0.20, rules: [RD-O2-001]}
+      - {because: The PCM set a sensor code, weight: 0.20, rules: [RD-O2-002]}
+    contradicts:
+      - {because: Trims show the mixture really was off, weight: 0.12, rules: [RD-FUEL-001, RD-FUEL-004]}
+    verify:
+      - Inspect the sensor wiring for melting or rubbing against the exhaust.
+      - Have a technician watch the sensor on a scope.
+  - id: o2_real_mixture
+    title: The sensor is right and the mixture is wrong
+    prior: 0.25
+    supports:
+      - {because: Trims show a mixture fault, weight: 0.30, rules: [RD-FUEL-001, RD-FUEL-004]}
+    verify:
+      - Resolve the fuel and air investigation before replacing a sensor.
+  - id: o2_exhaust_leak
+    title: Exhaust leak ahead of the sensor
+    prior: 0.18
+    verify:
+      - From a cold start, listen for ticking that fades as the engine warms.

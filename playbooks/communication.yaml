@@ -1,0 +1,31 @@
+category: communication
+title: Adapter and vehicle communication
+needs_signals: [adapter_voltage]
+safety:
+  - Park on level ground, apply the parking brake, switch the engine off and remove the key.
+cannot_show:
+  - Whether the fault is in the adapter, the port or the truck, until the same test is repeated with another adapter.
+hypotheses:
+  - id: adapter_seat
+    title: Loose adapter, cable or port contact
+    prior: 0.32
+    supports:
+      - {because: The link dropped and recovered, weight: 0.20, rules: [RD-COMM-002]}
+    contradicts:
+      - {because: Voltage dipped at the same time, weight: 0.10, rules: [RD-ELEC-004]}
+    verify:
+      - Reseat the adapter, remove any extension cable and look for bent pins.
+  - id: supply_dips
+    title: Truck voltage dropping out
+    prior: 0.20
+    supports:
+      - {because: Voltage dipped in the same session, weight: 0.40, rules: [RD-ELEC-004, RD-ELEC-003]}
+    verify:
+      - Follow the electrical investigation and check battery terminals first.
+  - id: adapter_quality
+    title: Poor-quality adapter or interference
+    prior: 0.22
+    supports:
+      - {because: Many replies were damaged or missing, weight: 0.20, rules: [RD-COMM-001]}
+    verify:
+      - Try a USB connection instead of Bluetooth, or another adapter.

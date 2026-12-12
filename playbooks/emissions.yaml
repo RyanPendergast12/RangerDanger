@@ -1,0 +1,36 @@
+category: emissions
+title: Emissions system
+needs_signals: [o2_b1s2]
+safety:
+  - Park on level ground, apply the parking brake, switch the engine off and remove the key.
+cannot_show:
+  - Catalyst efficiency. Ford's own monitor and its Mode $06 results are the better evidence.
+hypotheses:
+  - id: evap_leak
+    title: EVAP leak, often a loose or worn fuel cap
+    prior: 0.20
+    supports:
+      - {because: An EVAP code was set, weight: 0.45, dtc: "P044[0-9]|P045[0-9]"}
+    contradicts:
+      - {because: A catalyst code was set instead, weight: 0.10, dtc: "P04[23]0"}
+    verify:
+      - Tighten the fuel cap until it clicks and inspect its seal.
+      - Have a smoke test done if the code returns.
+  - id: catalyst
+    title: Worn catalytic converter
+    prior: 0.18
+    supports:
+      - {because: The PCM set a catalyst code, weight: 0.30, dtc: "P04[23]0"}
+      - {because: The downstream sensor was unusually active, weight: 0.10, rules: [RD-EMIS-001]}
+    contradicts:
+      - {because: A misfire or mixture fault can cause the same code, weight: 0.12, rules: [RD-MISF-001, RD-FUEL-001, RD-FUEL-004]}
+    verify:
+      - Check for exhaust leaks before and between the sensors.
+      - Fix any misfire or mixture fault first, then see whether the code returns.
+  - id: egr
+    title: EGR flow or DPFE sensor fault
+    prior: 0.15
+    supports:
+      - {because: An EGR code was set, weight: 0.45, dtc: "P040[0-9]|P140[0-9]"}
+    verify:
+      - Engine off and cool, inspect the two small DPFE hoses for cracks or melting.

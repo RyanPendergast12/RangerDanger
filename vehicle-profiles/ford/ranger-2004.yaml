@@ -1,0 +1,34 @@
+# Facts and predictions for the 2004 Ford Ranger (US). Sources: docs/research/VEHICLE-COMPATIBILITY.md
+# Nothing here has been confirmed on a real truck. Live discovery always overrides this file.
+id: ford/ranger-2004
+make: Ford
+model: Ranger Edge 4x4
+year: 2004
+verified_on_vehicle: false
+protocol: {elm_number: "1", name: SAE J1850 PWM, speed_kbps: 41.6, pins: [2, 10]}
+connector: Under the instrument panel, between the steering column and the radio
+engines:
+  - {id: 4.0L, name: 4.0L SOHC V6, vin8: [E], status: confirmed, note: Offered with 4x4}
+  - {id: 3.0L, name: 3.0L V6, vin8: [U, V], status: confirmed, note: Offered with 4x4. V is the flex-fuel version}
+  - {id: 2.3L, name: 2.3L four-cylinder, vin8: [D], status: conditional, note: Unlikely in a 4x4. Sources conflict}
+modules:
+  - {name: PCM (engine, transmission and key security), address: "10", network: J1850 PWM, reachable: supported}
+  - {name: Smart junction box (GEM role), network: ISO 9141, reachable: not_in_this_release}
+  - {name: Airbag (RCM), network: ISO 9141, reachable: not_in_this_release}
+  - {name: ABS, network: ISO 9141, reachable: not_in_this_release}
+  - {name: 4WD control, network: ISO 9141, reachable: not_in_this_release}
+  - {name: Instrument cluster, network: CAN, reachable: not_in_this_release}
+services:
+  stored_codes: {expect: supported, confidence: high}
+  pending_codes: {expect: conditional, confidence: medium}
+  permanent_codes: {expect: unsupported, confidence: high, note: Introduced from model year 2010}
+  freeze_frame: {expect: supported, confidence: high}
+  mode06: {expect: supported, confidence: high, note: Values are shown raw because scaling is unverified}
+  vehicle_info: {expect: conditional, confidence: medium, note: VIN over OBD was not required before model year 2005}
+expected_unsupported: [module_voltage, run_time, map, fuel_level, baro, mil_distance, ambient_temp]
+reference_values:
+  - {signal: rpm, condition: Hot idle in Park or Neutral, "4.0L": 800-1000, "3.0L": 800-920, unit: rpm}
+  - {signal: maf, condition: Hot idle, "4.0L": 3.5-5.1, "3.0L": 3.7-4.8, unit: g/s}
+  - {signal: engine_load, condition: Hot idle, "4.0L": 10-25, "3.0L": 17-21, unit: "%"}
+  - {signal: adapter_voltage, condition: Engine running, "4.0L": 13-15, "3.0L": 13-15, unit: V}
+  - {signal: coolant_temp, condition: Thermostat starts to open, "4.0L": "90", "3.0L": "90", unit: "°C"}

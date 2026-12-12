@@ -1,0 +1,42 @@
+category: misfire
+title: Misfire
+needs_signals: [rpm, engine_load, stft1, ltft1]
+safety:
+  - Park on level ground, apply the parking brake, switch the engine off and remove the key.
+  - If the check engine light flashes, reduce speed and stop soon. Unburned fuel can overheat the catalyst.
+  - Ignition parts carry dangerous voltage. Do not touch them with the engine running.
+cannot_show:
+  - Which part of a cylinder's ignition, fuel or compression is at fault.
+hypotheses:
+  - id: ignition
+    title: Spark plug, wire or coil fault
+    prior: 0.35
+    supports:
+      - {because: A single cylinder was named, weight: 0.20, dtc: "P030[1-6]"}
+    contradicts:
+      - {because: The mixture was lean on a whole bank, weight: 0.10, rules: [RD-FUEL-001]}
+    verify:
+      - Find out when plugs and wires were last replaced.
+      - Engine off and cool, look for cracked or burned plug wires and loose connectors.
+  - id: mixture
+    title: Lean mixture causing misfire
+    prior: 0.20
+    supports:
+      - {because: Trims showed a lean mixture, weight: 0.30, rules: [RD-FUEL-001, RD-FUEL-002, RD-FUEL-003]}
+      - {because: Several or random cylinders were named, weight: 0.10, dtc: P0300}
+    verify:
+      - Work through the fuel and air checks first, because they can explain every cylinder at once.
+  - id: injector
+    title: Injector or injector wiring fault
+    prior: 0.18
+    supports:
+      - {because: A single cylinder was named, weight: 0.10, dtc: "P030[1-6]"}
+    verify:
+      - Have a technician check injector resistance and pulse on the named cylinder.
+  - id: mechanical
+    title: Low compression or valve problem
+    prior: 0.12
+    supports:
+      - {because: Idle was rough while the mixture looked normal, weight: 0.10, rules: [RD-IDLE-001]}
+    verify:
+      - Have a compression or leak-down test done if ignition and fuel checks find nothing.

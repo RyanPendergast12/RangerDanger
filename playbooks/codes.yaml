@@ -1,0 +1,30 @@
+category: codes
+title: Trouble codes
+needs_signals: []
+safety:
+  - Park on level ground, apply the parking brake, switch the engine off and remove the key.
+cannot_show:
+  - The failed part. A code names a circuit or a symptom.
+hypotheses:
+  - id: active_fault
+    title: The fault named by the code is present
+    prior: 0.40
+    supports:
+      - {because: The code returned in separate sessions, weight: 0.20, rules: [RD-DTC-002]}
+    verify:
+      - Read the code's description and compare its freeze frame with how the truck was being driven.
+      - Open the related system investigation if one exists.
+  - id: low_voltage_side_effect
+    title: A side effect of low voltage
+    prior: 0.15
+    supports:
+      - {because: Voltage problems were recorded in the same session, weight: 0.30, rules: [RD-ELEC-001, RD-ELEC-003, RD-ELEC-004, RD-ELEC-007]}
+    verify:
+      - Fix the electrical finding first, then see whether the code returns by itself.
+  - id: old_code
+    title: An old code from an earlier repair
+    prior: 0.20
+    contradicts:
+      - {because: The code returned in separate sessions, weight: 0.15, rules: [RD-DTC-002]}
+    verify:
+      - Compare with the maintenance history.

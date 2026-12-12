@@ -1,0 +1,39 @@
+category: idle
+title: Idle quality and stalling
+needs_signals: [rpm, throttle, maf]
+safety:
+  - Park on level ground, apply the parking brake, switch the engine off and remove the key.
+  - A truck that stalls in traffic loses power steering assistance. Avoid driving until it is understood.
+cannot_show:
+  - Idle air valve position, which needs Ford-specific data this release does not request.
+hypotheses:
+  - id: idle_air
+    title: Sticking idle air control valve or dirty throttle body
+    prior: 0.30
+    supports:
+      - {because: Idle speed was unstable or unusual, weight: 0.15, rules: [RD-IDLE-001, RD-IDLE-003]}
+      - {because: An idle control code was set, weight: 0.25, dtc: "P050[5-7]|P150[0-9]"}
+    verify:
+      - Engine off, check the throttle body for heavy deposits.
+  - id: idle_vacuum
+    title: Vacuum leak
+    prior: 0.22
+    supports:
+      - {because: Trims were high at idle, weight: 0.35, rules: [RD-FUEL-002, RD-FUEL-001]}
+    verify:
+      - Look for cracked or disconnected vacuum hoses.
+  - id: idle_misfire
+    title: Misfire
+    prior: 0.18
+    supports:
+      - {because: Misfire codes were present, weight: 0.40, rules: [RD-MISF-001]}
+    verify:
+      - Follow the misfire investigation first.
+  - id: idle_power
+    title: Loss of electrical power or ignition feed
+    prior: 0.15
+    supports:
+      - {because: Voltage dipped in the same session, weight: 0.35, rules: [RD-ELEC-004]}
+      - {because: The engine stopped while the PCM stayed on, weight: 0.10, rules: [RD-IDLE-002]}
+    verify:
+      - Check battery terminals and grounds before anything else.

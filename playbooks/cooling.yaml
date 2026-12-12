@@ -1,0 +1,60 @@
+category: cooling
+title: Cooling system
+needs_signals: [coolant_temp, rpm, speed]
+safety:
+  - If the engine is overheating, pull over when safe and switch it off. Do not keep driving.
+  - Never open the radiator cap or coolant bottle while the engine is hot. Scalding coolant can burst out.
+cannot_show:
+  - Coolant level, leaks, fan operation or pressure.
+hypotheses:
+  - id: low_coolant
+    title: Low coolant or a leak
+    prior: 0.28
+    supports:
+      - {because: Temperature climbed past any normal range, weight: 0.20, rules: [RD-COOL-001]}
+      - {because: Temperature kept rising steadily, weight: 0.10, rules: [RD-COOL-005]}
+    contradicts:
+      - {because: The engine ran too cool instead, weight: 0.20, rules: [RD-COOL-003, RD-COOL-004]}
+    verify:
+      - With the engine completely cold, check the coolant level in the bottle.
+      - Look for drips, stains or a sweet smell around hoses, radiator and water pump.
+  - id: airflow_or_fan
+    title: Poor airflow or fan clutch problem
+    prior: 0.22
+    supports:
+      - {because: Temperature was above normal while the engine ran, weight: 0.15, rules: [RD-COOL-001, RD-COOL-002]}
+      - {because: The truck was mostly stationary, weight: 0.10, stat: {signal: speed, stat: max, op: "<", value: 10}}
+    contradicts:
+      - {because: The engine ran too cool instead, weight: 0.20, rules: [RD-COOL-003, RD-COOL-004]}
+    verify:
+      - Engine off and cold, check that nothing blocks the radiator and that the fan turns with some resistance.
+  - id: thermostat_open
+    title: Thermostat stuck open
+    prior: 0.20
+    supports:
+      - {because: The engine never reached operating temperature, weight: 0.40, rules: [RD-COOL-003]}
+      - {because: Coolant cooled down at road speed, weight: 0.30, rules: [RD-COOL-004]}
+      - {because: The PCM set a thermostat code, weight: 0.10, dtc: P0128}
+    contradicts:
+      - {because: The engine overheated, weight: 0.18, rules: [RD-COOL-001, RD-COOL-002]}
+    verify:
+      - Note whether the cabin heater is only lukewarm after a long drive.
+      - From cold, have a shop check whether the upper radiator hose warms up too early.
+  - id: thermostat_closed
+    title: Thermostat stuck closed or water pump problem
+    prior: 0.18
+    supports:
+      - {because: Temperature climbed past any normal range, weight: 0.15, rules: [RD-COOL-001]}
+    contradicts:
+      - {because: The engine ran too cool instead, weight: 0.16, rules: [RD-COOL-003, RD-COOL-004]}
+    verify:
+      - Have a shop compare hose temperatures and check water pump flow.
+  - id: sensor
+    title: Coolant temperature sensor or wiring fault
+    prior: 0.12
+    supports:
+      - {because: A temperature reading jumped impossibly fast, weight: 0.45, rules: [RD-PLAUS-004]}
+      - {because: Coolant read far colder than intake air, weight: 0.20, rules: [RD-PLAUS-001]}
+    verify:
+      - Compare the reading with the dash gauge.
+      - After a cold night, check that coolant and intake temperatures are nearly equal before starting.

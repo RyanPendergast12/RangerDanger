@@ -1,0 +1,17 @@
+# Sources cited by rules. Found and read by the detection research pass (docs/research/agents/06-detection.md).
+FORD-OBDSM404: {title: Ford 2004 model year OBD system operation summary, url: "https://www.fordtechservice.dealerconnection.com/vdirs/diagnostics/pdf/OBDSM404.pdf", accessed: "2026-12-11"}
+FORD-OWNER: {title: 2004 Ford Ranger owner guide (hosted copy), url: "https://www.manualsdir.com/manuals/602443/ford-2004-ranger-v2.html?page=12", accessed: "2026-12-11"}
+ELM327-DS: {title: ELM327 data sheet, url: "https://www.scantool.net/scantool/downloads/103/elm327dsh.pdf", accessed: "2026-12-11"}
+AA1-CHARGING: {title: AA1Car charging system article, url: "https://www.aa1car.com/library/2003/us20310.htm", accessed: "2026-12-11"}
+AA1-TRIM: {title: AA1Car fuel trim article, url: "https://www.aa1car.com/library/what_is_fuel_trim.htm", accessed: "2026-12-11"}
+AA1-MAF: {title: AA1Car MAF sensor article, url: "https://www.aa1car.com/library/maf_sensors.htm", accessed: "2026-12-11"}
+AA1-O2: {title: AA1Car oxygen sensor article, url: "https://www.aa1car.com/library/o2sensor.htm", accessed: "2026-12-11"}
+AA1-CAT: {title: AA1Car P0420 article, url: "https://www.aa1car.com/library/p0420_dtc.htm", accessed: "2026-12-11"}
+AA1-ECT: {title: AA1Car coolant sensor article, url: "https://www.aa1car.com/library/coolant_sensors.htm", accessed: "2026-12-11"}
+AA1-P17: {title: AA1Car Ford P17xx code list, url: "https://www.aa1car.com/trouble-codes/ford_codes_p1700-p1999.htm", accessed: "2026-12-11"}
+RANGERSTATION-CHARGING: {title: The Ranger Station charging system troubleshooting, url: "https://www.therangerstation.com/tech/charging-system-troubleshooting/", accessed: "2026-12-11"}
+MOTOR-TRIM: {title: Motor Magazine fuel trim article (October 2003), url: "https://www.motor.com/magazine/pdfs/102003_05.pdf", accessed: "2026-12-11"}
+VSP-TRIM: {title: Vehicle Service Pros fuel trim article, url: "https://www.vehicleservicepros.com/industry-news/article/53089875/fuel-trim-finding-a-vacuum-leak-and-performance-issues-using-fuel-trim-data-2018-02-15", accessed: "2026-12-11"}
+GEARS-MAF: {title: Gears Magazine MAF misconceptions, url: "https://gearsmagazine.com/magazine/mass-air-flow-misconceptions/", accessed: "2026-12-11"}
+DTC-LIST: {title: Delaware DMV diagnostic trouble code list, url: "https://www.dmv.de.gov/vehicleservices/inspections/pdfs/dtc_list.pdf", accessed: "2026-12-11"}
+CARB-OBD2: {title: California OBD II regulation text, url: "https://arb.ca.gov/regact/obd02/fro1968-2.pdf", accessed: "2026-12-11"}

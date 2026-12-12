@@ -1,0 +1,98 @@
+- id: RD-COOL-001
+  title: Engine overheating
+  category: cooling
+  severity: critical
+  confidence: 0.85
+  description: Coolant temperature is far above any normal operating range. Stop safely and switch the engine off.
+  applicability: Any engine.
+  condition:
+    any:
+      - all:
+          - {signal: rpm, op: ">", value: 400}
+          - {signal: coolant_temp, agg: min, window_s: 12, min_samples: 2, op: ">=", value: 118}
+      - {dtc: "P0217|P1299"}
+  threshold_basis: Judgement bounded by Ford data. A heated thermostat can run near 104 °C and Ford's fail-safe acts near 132 °C.
+  false_positives:
+    - Coolant sensor or wiring fault (compare with the dash gauge)
+  references: [FORD-OBDSM404, FORD-OWNER]
+
+- id: RD-COOL-002
+  title: Coolant temperature above normal
+  category: cooling
+  severity: medium
+  confidence: 0.6
+  description: Coolant has stayed above the expected range for a minute.
+  applicability: Any engine. The limit suits the hottest-running option because the engine is unconfirmed.
+  condition:
+    all:
+      - {signal: rpm, op: ">", value: 400}
+      - {signal: coolant_temp, op: ">=", value: 111}
+  for_s: 45
+  suppressed_by: [RD-COOL-001]
+  threshold_basis: Judgement, about 7 °C above the hottest thermostat Ford describes for this model year.
+  false_positives:
+    - Long idle or towing in very hot weather
+    - Coolant sensor fault
+  references: [FORD-OBDSM404, FORD-OWNER]
+
+- id: RD-COOL-003
+  title: Engine does not reach operating temperature
+  category: cooling
+  severity: medium
+  confidence: 0.7
+  description: After a long period of driving the coolant never reached 79 °C.
+  applicability: Any engine.
+  condition:
+    any:
+      - all:
+          - {signal: engine_on_s, op: ">=", value: 900}
+          - signal: coolant_temp
+            agg: max
+            window_s: 900
+            min_samples: 60
+            where: [{signal: speed, op: ">=", value: 24}]
+            op: "<"
+            value: 79
+      - {dtc: "P012[58]"}
+  threshold_basis: 79 °C and 24 km/h follow Ford's own thermostat test. The 15 minute run time is judgement on the long side.
+  false_positives:
+    - Extremely cold weather with light driving
+    - Coolant sensor reading low
+  references: [FORD-OBDSM404]
+
+- id: RD-COOL-004
+  title: Coolant cools down at road speed
+  category: cooling
+  severity: low
+  confidence: 0.6
+  description: The engine was warm, then coolant fell well below thermostat temperature while driving.
+  applicability: Any engine.
+  condition:
+    all:
+      - {signal: coolant_temp, agg: max, window_s: 900, min_samples: 5, op: ">=", value: 82}
+      - {signal: coolant_temp, op: "<=", value: 74}
+      - {signal: coolant_temp, op: ">", value: 30}
+      - {signal: speed, op: ">=", value: 60}
+  for_s: 60
+  threshold_basis: Judgement, about 15 °C below a typical 89-91 °C thermostat.
+  false_positives:
+    - Long downhill run in cold weather with the heater on
+  references: [FORD-OBDSM404]
+
+- id: RD-COOL-005
+  title: Coolant temperature climbing quickly above normal
+  category: cooling
+  severity: high
+  confidence: 0.6
+  description: Coolant is already hot and still rising steadily. This is an early warning before overheating.
+  applicability: Any engine.
+  condition:
+    all:
+      - {signal: coolant_temp, op: ">=", value: 102}
+      - {signal: coolant_temp, agg: rate, window_s: 60, min_samples: 5, op: ">=", value: 0.05}
+  suppressed_by: [RD-COOL-001]
+  threshold_basis: Engineering judgement (3 °C per minute while already above 102 °C).
+  false_positives:
+    - Heat soak shortly after stopping from a hard climb
+    - An engine with a heated thermostat moving to its higher target
+  references: [FORD-OBDSM404]

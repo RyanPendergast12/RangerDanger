@@ -1,0 +1,1149 @@
+# RangerDanger detection catalog: 30 candidate rules for a 2004 Ford Ranger (J1850 PWM, roughly 1-2 Hz per signal at best).
+# Rules never prove a fault. possible_causes are hypotheses, most likely first. Sources: docs/research/agents/06-detection.md
+#
+# Terms used in `logic` (implement once, share between rules):
+#   running      rpm >= 400
+#   engine_on    seconds since running began (use run_time if the PCM supports it)
+#   warm         coolant_temp >= 77 C (Ford's catalyst-monitor minimum, 170 F)
+#   closed_thr   lowest throttle % seen while running this session; a closed throttle does NOT read 0 %
+#   idle         running, speed == 0, throttle <= closed_thr + 2
+#   cruise       speed >= 60 km/h, speed within +/-5 km/h and throttle within +/-3 points over the last 20 s
+#   closed_loop  fuel_status == 2 when supported; otherwise warm and engine_on >= 180 and STFT not constant
+#   tft1 / tft2  stft + ltft for that bank (bank 2 exists only on the V6 engines)
+#   fresh        sample age <= max(5 s, 3 x that signal's polling interval); stale samples never satisfy a condition
+#   sustain      condition true on every fresh sample for sustain_s AND at least min_samples; a gap > 10 s restarts it
+#   baseline     median of the same quantity in the same state over the previous 5+ healthy sessions
+# `inputs` = non-PID evidence (DTC lists, readiness, collector events). `optional_signals` sharpen a rule but are not required.
+
+- id: RD-ELEC-001
+  title: Charging voltage low while the engine is running
+  category: ELEC
+  severity: medium
+  confidence: 0.7
+  description: With the engine running the alternator should hold the system clearly above battery resting voltage. A sustained low reading suggests the battery is carrying the load.
+  signals: [adapter_voltage, module_voltage, rpm]
+  logic: >-
+    Use module_voltage if supported, else adapter_voltage. When rpm >= 900 and engine_on >= 120 s, fire medium if voltage < 13.0 V
+    for 60 s. Raise to high if voltage < 12.5 V for 30 s, or if voltage falls >= 0.5 V over 10 min while below 13.0 V. Clear at >= 13.3 V for 60 s.
+  parameters: {volts_medium: 13.0, volts_high: 12.5, volts_clear: 13.3, min_rpm: 900, min_engine_on_s: 120}
+  sustain_s: 60
+  min_samples: 10
+  threshold_basis: >-
+    Sources give 13.5-14.5 V running. 13.0 V is engineering judgement; it allows for the ELM327's typical 2 % uncalibrated error (about 0.3 V)
+    plus wiring drop to the OBD port.
+  applicability: All three engines. Calibrate the adapter offset against a multimeter once, then the limits can be tightened.
+  false_positives:
+    - Adapter voltage reading low (uncalibrated or clone adapter)
+    - High electrical load at idle (blower, headlights, rear defrost); the 900 rpm gate reduces this
+    - Voltage drop in the OBD port supply circuit or a splitter cable
+  possible_causes:
+    - Worn or slipping accessory drive belt
+    - Failing alternator or its internal regulator
+    - Corroded battery terminals, alternator output cable or engine ground
+    - Deeply discharged or failing battery absorbing full alternator output
+  verification_steps:
+    - Parked outdoors, engine idling, read DC volts directly at the battery posts and compare with the adapter reading
+    - Repeat with headlights and blower on at about 1500 rpm
+    - Engine off, inspect belt condition and tension, terminals, and grounds
+    - Note whether the battery warning lamp is lit
+  contradicting_evidence:
+    - Multimeter at the battery shows 13.5-14.5 V while the rule fires (the adapter or port wiring is wrong, not the alternator)
+    - Reading low by the same amount with the engine off and a known-good battery
+  references:
+    - "https://www.aa1car.com/library/2003/us20310.htm"
+    - "https://www.therangerstation.com/tech/charging-system-troubleshooting/"
+    - "https://www.scantool.net/scantool/downloads/103/elm327dsh.pdf"
+    - "https://www.manualsdir.com/manuals/602443/ford-2004-ranger-v2.html?page=12"
+
+- id: RD-ELEC-002
+  title: Charging voltage too high
+  category: ELEC
+  severity: high
+  confidence: 0.75
+  description: Sustained overvoltage can damage the battery, bulbs and control modules.
+  signals: [adapter_voltage, module_voltage, rpm]
+  logic: >-
+    When running and engine_on >= 60 s, fire if voltage > 15.2 V for 30 s. Raise to critical if voltage > 16.0 V for 10 s.
+    A stored or pending P0563 corroborates.
+  parameters: {volts_high: 15.2, volts_critical: 16.0}
+  inputs: [dtc]
+  sustain_s: 30
+  min_samples: 6
+  threshold_basis: Sources give 14.5 V as the usual upper limit. 15.2 V and 16.0 V are engineering judgement covering adapter error and higher cold-weather regulation.
+  applicability: All three engines.
+  false_positives:
+    - Adapter reading high
+    - Very cold battery in the first minutes after start
+    - External battery charger or jump pack connected
+  possible_causes:
+    - Faulty voltage regulator (inside the alternator)
+    - Poor regulator sense or ground connection
+    - Battery with high internal resistance
+  verification_steps:
+    - Confirm at the battery posts with a multimeter at idle and about 1500 rpm
+    - Look and smell for a swollen, hot or venting battery; if found, switch off and keep sparks away
+    - Avoid driving until confirmed
+  contradicting_evidence:
+    - Multimeter shows normal voltage
+    - Same offset present with the engine off
+  references:
+    - "https://www.aa1car.com/library/2003/us20310.htm"
+    - "https://www.therangerstation.com/tech/charging-system-troubleshooting/"
+    - "https://www.scantool.net/scantool/downloads/103/elm327dsh.pdf"
+    - "https://www.dmv.de.gov/vehicleservices/inspections/pdfs/dtc_list.pdf"
+
+- id: RD-ELEC-003
+  title: Battery weak at rest
+  category: ELEC
+  severity: low
+  confidence: 0.5
+  description: Key-on, engine-off voltage after a long rest gives a rough state-of-charge estimate. Trend it; do not judge health from one value.
+  signals: [adapter_voltage, rpm]
+  logic: >-
+    Evaluate once per session, before the first start, with rpm == 0 or no PCM data, after a known engine-off soak >= 6 h. Take the median of the
+    first 5 voltage samples. Fire low if < 12.2 V; raise to medium if < 11.9 V or if < 12.2 V in 3 of the last 5 eligible sessions.
+  parameters: {volts_low: 12.2, volts_medium: 11.9, min_soak_h: 6, repeat_count: 3, repeat_window_sessions: 5}
+  sustain_s: 10
+  min_samples: 5
+  threshold_basis: >-
+    Source puts 12.45 V at 75 % charge and about 12.2 V at 40 % (published tables disagree by 0.1-0.2 V). 11.9 V is engineering judgement allowing for key-on load.
+  applicability: All engines. Skip when the previous shutdown time is unknown.
+  false_positives:
+    - Key-on loads (fuel pump prime, lamps) pulling voltage down
+    - Cold battery (about 0.024 V lower per 10 F drop, per source)
+    - Adapter left plugged in for days and draining the battery
+  possible_causes:
+    - Aged battery
+    - Short trips that never recharge the battery
+    - Parasitic drain, including a permanently connected adapter
+    - Charging fault (see RD-ELEC-001)
+  verification_steps:
+    - After an overnight rest, measure at the battery posts with everything off
+    - Unplug the adapter for two nights and compare
+    - Have the battery load-tested
+  contradicting_evidence:
+    - Posts read 12.5 V or more after the same rest
+    - Battery passes a load test
+  references:
+    - "https://www.aa1car.com/library/2003/us20310.htm"
+    - "https://www.scantool.net/scantool/downloads/103/elm327dsh.pdf"
+
+- id: RD-COOL-001
+  title: Engine overheating
+  category: COOL
+  severity: critical
+  confidence: 0.85
+  description: Coolant is hotter than any normal operating point for these engines. Act before diagnosing.
+  signals: [coolant_temp, rpm]
+  logic: >-
+    When running, fire if coolant_temp >= 118 C on 3 consecutive fresh samples spanning at least 5 s, where consecutive samples differ by <= 8 C
+    (rejects electrical spikes). Also fire immediately if a P0217 or P1299 code appears. Clear only below 108 C for 120 s.
+  parameters: {temp_c: 118, clear_c: 108, max_step_c: 8}
+  inputs: [dtc]
+  sustain_s: 5
+  min_samples: 3
+  threshold_basis: >-
+    Engineering judgement bounded by Ford data. Ford describes a 220 F (104 C) heated thermostat on the 2.3L Ranger, so normal can exceed 100 C;
+    Ford's P1299 fail-safe threshold is 270 F (132 C) cylinder-head temperature, which is already too late for a warning.
+  applicability: All engines. Where a cylinder-head sensor is fitted instead of a coolant sensor, the PCM calculates the coolant value from it.
+  false_positives:
+    - Failing temperature sensor or connector (usually jumps rather than climbs)
+    - Short heat-soak peak just after a hot restart
+  possible_causes:
+    - Low coolant from a leak
+    - Thermostat stuck closed, or 2.3L thermostat heater circuit failed
+    - Cooling fan or fan clutch not moving air
+    - Water pump or belt failure
+    - Blocked radiator
+    - Head gasket leak
+  verification_steps:
+    - Stop as soon as it is safe, switch off and let it cool; watch the dash gauge for the red zone
+    - Never open the coolant cap while hot; wait until fully cold
+    - Cold engine, check coolant level and look for leaks, belt and hose damage
+    - Key removed and engine cold, check the fan is undamaged and turns by hand
+  contradicting_evidence:
+    - Dash gauge normal and the value jumped in one step
+    - Cold-soak reading also far above ambient (sensor bias, see RD-PLAUS-001)
+  references:
+    - "https://www.fordtechservice.dealerconnection.com/vdirs/diagnostics/pdf/OBDSM404.pdf"
+    - "https://www.manualsdir.com/manuals/602443/ford-2004-ranger-v2.html?page=14"
+    - "https://www.manualsdir.com/manuals/602443/ford-2004-ranger-v2.html?page=12"
+
+- id: RD-COOL-002
+  title: Coolant temperature above its normal range
+  category: COOL
+  severity: medium
+  confidence: 0.6
+  description: Early warning below the overheat limit, best judged against this truck's own history.
+  signals: [coolant_temp, speed, rpm, intake_temp]
+  logic: >-
+    When running and coolant_temp < 118 C, fire if coolant_temp >= L for 60 s, where L = 111 C if the engine is 2.3L or unconfirmed, and L = 106 C
+    if a 3.0L or 4.0L is confirmed. Also fire if coolant_temp >= baseline + 8 C for 180 s in the same state (idle or cruise) with intake_temp within
+    15 C of that baseline's intake_temp. Raise to high if it also rises >= 6 C within any 120 s window while >= L.
+    Record whether the rise occurs at idle or in motion.
+  parameters: {limit_2_3_or_unknown_c: 111, limit_v6_c: 106, baseline_delta_c: 8, rise_c: 6, rise_window_s: 120}
+  sustain_s: 60
+  min_samples: 8
+  threshold_basis: Engineering judgement. Ford cites a typical 192-195 F (89-91 C) thermostat and 220 F (104 C) for the 2.3L Ranger; the limits are roughly 7-15 C above those.
+  applicability: Confirm the engine to use the tighter V6 limit.
+  false_positives:
+    - Towing, long grades, low range or hot weather
+    - A/C on in slow traffic
+    - Normal 2.3L high-temperature thermostat operation
+  possible_causes:
+    - Hot at idle and cooler when moving suggests fan clutch or airflow
+    - Hot at speed and cooler at idle suggests coolant flow or radiator restriction
+    - Low coolant
+    - Thermostat sticking
+  verification_steps:
+    - With a cold engine check coolant level
+    - Look for debris in front of the radiator and condenser
+    - Parked outdoors, let it idle 15 min and log whether temperature stabilises; stop if it reaches the overheat limit
+  contradicting_evidence:
+    - Temperature settles once load drops
+    - Same temperatures present in all earlier healthy sessions
+  references:
+    - "https://www.fordtechservice.dealerconnection.com/vdirs/diagnostics/pdf/OBDSM404.pdf"
+    - "https://www.manualsdir.com/manuals/602443/ford-2004-ranger-v2.html?page=14"
+
+- id: RD-COOL-003
+  title: Engine does not reach operating temperature
+  category: COOL
+  severity: medium
+  confidence: 0.7
+  description: Mirrors the idea of Ford's P0125/P0128 check using logged data, often before the code matures.
+  signals: [coolant_temp, intake_temp, speed, engine_load, rpm]
+  logic: >-
+    Arm at start if first coolant_temp < 60 C and intake_temp >= -7 C. Accumulate time only while speed >= 24 km/h and engine_load >= 30 %.
+    Fire if accumulated time >= 800 s and coolant_temp has never reached 79 C this session. P0125 or P0128 pending or stored fires it at once.
+  parameters: {target_c: 79, accumulate_s: 800, min_speed_kmh: 24, min_load_pct: 30, min_iat_c: -7, max_start_ect_c: 60}
+  inputs: [dtc]
+  sustain_s: 0
+  min_samples: 30
+  threshold_basis: >-
+    Sourced. Ford 2004 MY test uses 15 mph, 30 % load, 20 F intake minimum, 175 F (79 C) target and 300-800 s; the longest time is used here.
+    The 60 C arming limit is engineering judgement.
+  applicability: All engines. The target is conservative for the 2.3L's hotter thermostat.
+  false_positives:
+    - Very cold weather with the heater on high
+    - Long downhill sections
+    - Sensor reading low
+  possible_causes:
+    - Thermostat stuck open or wrong temperature rating
+    - 2.3L thermostat heater stuck on
+    - Coolant temperature sensor reading low
+    - Low coolant level at the sensor
+  verification_steps:
+    - Compare coolant_temp with intake_temp after an overnight soak
+    - Parked outdoors from cold, log the warm-up curve at idle; a steady slow climb without a plateau suits a stuck-open thermostat
+    - Check cabin heater output once warm
+  contradicting_evidence:
+    - Heater blows hot and the dash gauge is normal (points to the sensor)
+    - Trip was only short low-load driving
+  references:
+    - "https://www.fordtechservice.dealerconnection.com/vdirs/diagnostics/pdf/OBDSM404.pdf"
+    - "https://www.law.cornell.edu/regulations/california/13-CCR-1968.2"
+
+- id: RD-COOL-004
+  title: Coolant temperature falls at road speed after warm-up
+  category: COOL
+  severity: low
+  confidence: 0.6
+  description: A warm engine should hold temperature on the highway. Dropping with airflow is the classic pattern of a thermostat that does not close.
+  signals: [coolant_temp, speed, rpm, intake_temp]
+  logic: >-
+    Once coolant_temp has been >= 82 C for 60 s, fire if it then stays <= 74 C for 120 s while speed >= 60 km/h, having fallen gradually
+    (no single step > 8 C). Raise to medium on recurrence in 3 of the last 5 eligible sessions.
+  parameters: {warm_c: 82, low_c: 74, min_speed_kmh: 60, max_step_c: 8, repeat_count: 3, repeat_window_sessions: 5}
+  sustain_s: 120
+  min_samples: 10
+  threshold_basis: Engineering judgement, set about 15 C below a typical 89-91 C thermostat. Ford's own warm target is 79 C.
+  applicability: All engines. A 2.3L may open its heated thermostat early under load, so expect some cycling.
+  false_positives:
+    - Extreme cold
+    - Long engine-braking descents
+  possible_causes:
+    - Thermostat stuck partly open
+    - Intermittent temperature sensor
+    - Low coolant or trapped air
+  verification_steps:
+    - Review the trace for a smooth fall with speed and recovery at idle
+    - Check coolant level cold
+    - Check for pending P0125 or P0128
+  contradicting_evidence:
+    - Step change rather than a gradual fall (sensor or wiring)
+    - Temperature also falls while parked at idle
+  references:
+    - "https://www.fordtechservice.dealerconnection.com/vdirs/diagnostics/pdf/OBDSM404.pdf"
+    - "https://www.aa1car.com/library/coolant_sensors.htm"
+
+- id: RD-FUEL-001
+  title: Running lean, large positive fuel trim
+  category: FUEL
+  severity: medium
+  confidence: 0.7
+  description: The PCM is adding noticeably more fuel than its base calculation. Warns before the limit at which Ford sets P0171 or P0174.
+  signals: [stft1, ltft1, stft2, ltft2, coolant_temp, rpm, speed, throttle]
+  optional_signals: [fuel_status]
+  logic: >-
+    In warm closed_loop during idle or cruise, compute the 60 s median of tft per bank. Fire medium if median tft1 or tft2 >= +12 %.
+    Raise to high if ltft on that bank >= +20 % for 60 s, or if P0171 or P0174 is present. Report each bank and state (idle/cruise) separately.
+    Skip the first 2 sessions after a detected memory reset (RD-EMIS-002).
+  parameters: {tft_medium_pct: 12, ltft_high_pct: 20}
+  inputs: [dtc]
+  sustain_s: 60
+  min_samples: 8
+  threshold_basis: >-
+    Trade sources treat +/-10 % as the normal band; 12 % adds judgement margin against noise. Ford's typical lean fault is LTFT > 25 % with STFT > 5 %;
+    a trade source says 20-25 % usually sets the code.
+  applicability: Both banks on V6; bank 1 only on the 2.3L.
+  false_positives:
+    - Ethanol-rich fuel (more fuel is needed, so trims rise)
+    - Purge flow or heat soak shifting trims temporarily
+    - Trims still relearning after battery disconnection
+  possible_causes:
+    - Unmetered air (vacuum hose, PCV hose, intake gasket, intake tube after the MAF)
+    - Dirty or under-reporting MAF sensor
+    - Low fuel pressure or a restricted filter
+    - Exhaust leak ahead of the upstream O2 sensor
+    - Misfire adding oxygen to the exhaust
+  verification_steps:
+    - Compare idle with cruise trims (RD-FUEL-002 and RD-FUEL-003 do this)
+    - Engine off, inspect the intake tube, PCV and vacuum hoses for splits; check the air filter is seated
+    - Parked outdoors, listen for a hiss at idle with hands clear of moving parts
+    - Ask a shop for a smoke test and a fuel-pressure test rather than opening fuel lines
+  contradicting_evidence:
+    - STFT strongly negative while LTFT is positive (total near zero, still relearning)
+    - Upstream O2 reads rich at the same time (suspect sensor or wiring)
+  references:
+    - "https://www.fordtechservice.dealerconnection.com/vdirs/diagnostics/pdf/OBDSM404.pdf"
+    - "https://www.aa1car.com/library/what_is_fuel_trim.htm"
+    - "https://www.motor.com/magazine/pdfs/102003_05.pdf"
+    - "https://www.vehicleservicepros.com/industry-news/article/53089875/fuel-trim-finding-a-vacuum-leak-and-performance-issues-using-fuel-trim-data-2018-02-15"
+
+- id: RD-FUEL-002
+  title: Lean at idle, normal at cruise (vacuum leak pattern)
+  category: FUEL
+  severity: medium
+  confidence: 0.75
+  description: A fixed air leak is a big share of airflow at idle and a small share at cruise, so trim is high at idle and shrinks with airflow.
+  signals: [stft1, ltft1, stft2, ltft2, maf, coolant_temp, rpm, speed, throttle]
+  optional_signals: [fuel_status]
+  logic: >-
+    Within one session, in warm closed_loop, collect >= 60 s total of idle and >= 120 s total of cruise. Per bank take median tft in each state.
+    Fire if tft_idle >= +10 % and tft_cruise <= +6 % and (tft_idle - tft_cruise) >= 8 points. Both banks matching means a shared leak;
+    one bank means a leak near that bank.
+  parameters: {idle_min_pct: 10, cruise_max_pct: 6, min_difference_pct: 8, idle_total_s: 60, cruise_total_s: 120}
+  sustain_s: 60
+  min_samples: 10
+  threshold_basis: +10 % at idle is from trade sources, as is the idle-versus-higher-airflow pattern. The 8-point difference and +6 % ceiling are engineering judgement.
+  applicability: All engines (MAF-metered). Strongest when both states are seen in one trip.
+  false_positives:
+    - Purge valve flowing at idle (can push either way)
+    - Exhaust leak near the upstream O2 sensor, which is also worst at idle
+    - Idle relearning after a battery disconnect
+  possible_causes:
+    - Cracked or loose PCV or vacuum hose
+    - Intake manifold gasket or O-ring leak, especially when worse cold
+    - Split intake tube between MAF and throttle
+    - Brake booster or its hose leaking
+    - EGR valve not closing fully
+  verification_steps:
+    - Parked outdoors, hold about 1500-2000 rpm for 30 s and watch whether trims fall back toward normal
+    - Engine off, flex and inspect hoses, PCV elbow and intake tube
+    - Compare cold-start and fully warm idle trims
+    - Professional smoke test
+  contradicting_evidence:
+    - Trim stays equally high at 2000 rpm or cruise
+    - One bank only with a ticking exhaust noise (exhaust leak)
+  references:
+    - "https://www.aa1car.com/library/what_is_fuel_trim.htm"
+    - "https://www.motor.com/magazine/pdfs/102003_05.pdf"
+    - "https://www.vehicleservicepros.com/industry-news/article/53089875/fuel-trim-finding-a-vacuum-leak-and-performance-issues-using-fuel-trim-data-2018-02-15"
+    - "https://www.fordtechservice.dealerconnection.com/vdirs/diagnostics/pdf/OBDSM404.pdf"
+
+- id: RD-FUEL-003
+  title: Lean under load (fuel delivery or MAF pattern)
+  category: FUEL
+  severity: high
+  confidence: 0.6
+  description: Trim that stays high or grows as airflow rises suggests the engine is not getting the fuel the PCM calculated, or the MAF under-reports air.
+  signals: [stft1, ltft1, stft2, ltft2, maf, engine_load, throttle, coolant_temp, rpm, speed]
+  optional_signals: [fuel_status]
+  logic: >-
+    Within one session in warm closed_loop, compare median tft during idle (>= 60 s total) with median tft while speed >= 60 km/h and maf >= 4 x
+    the idle median maf (>= 60 s total). Fire if loaded tft >= +12 % on any bank and loaded tft >= idle tft - 3 points. Both banks strengthen it.
+    Exclude samples where fuel_status shows open loop, or throttle moves > 10 points between samples.
+  parameters: {loaded_min_pct: 12, max_drop_vs_idle_pct: 3, airflow_ratio: 4}
+  sustain_s: 60
+  min_samples: 8
+  threshold_basis: Pattern is sourced (starvation shows first at high demand; little change with rpm points to delivery). The numbers are engineering judgement.
+  applicability: All engines.
+  false_positives:
+    - Ethanol-rich fuel raises trim equally everywhere
+    - Trims held at a stale learned cell for a short time after a load change
+  possible_causes:
+    - Dirty or under-reporting MAF sensor
+    - Weak fuel pump, restricted filter or failing pressure regulator
+    - Restricted injectors
+    - Low fuel level with pickup starvation on grades
+  verification_steps:
+    - Check RD-AIR-002 for matching low calculated airflow at high load
+    - Engine off, inspect the air filter and MAF for dirt or oil; clean only with MAF-specific cleaner
+    - Have fuel pressure and volume tested by a shop under load
+  contradicting_evidence:
+    - Trim normalises at higher airflow (RD-FUEL-002 instead)
+    - Only one bank affected (fuel pressure and MAF faults normally affect both)
+  references:
+    - "https://www.motor.com/magazine/pdfs/102003_05.pdf"
+    - "https://www.aa1car.com/library/what_is_fuel_trim.htm"
+    - "https://www.aa1car.com/library/maf_sensors.htm"
+
+- id: RD-FUEL-004
+  title: Running rich, large negative fuel trim
+  category: FUEL
+  severity: medium
+  confidence: 0.65
+  description: The PCM is removing noticeably more fuel than expected. Long rich running can damage the catalyst.
+  signals: [stft1, ltft1, stft2, ltft2, coolant_temp, rpm, speed, throttle]
+  optional_signals: [fuel_status]
+  logic: >-
+    Same gates as RD-FUEL-001. Fire medium if the 60 s median tft on any bank <= -12 %. Raise to high if ltft <= -20 % for 60 s, or if P0172 or
+    P0175 is present.
+  parameters: {tft_medium_pct: -12, ltft_high_pct: -20}
+  inputs: [dtc]
+  sustain_s: 60
+  min_samples: 8
+  threshold_basis: >-
+    +/-10 % normal band from trade sources plus judgement margin. Ford's table prints the rich limit as "LONGFT < 25%, SHRTFT < 10%", which is
+    read here as -25 % and -10 % (missing minus signs).
+  applicability: Both banks on V6; bank 1 only on the 2.3L.
+  false_positives:
+    - Purging a fuel-loaded charcoal canister after refuelling or on a hot day
+    - Fuel-diluted engine oil after many short trips
+    - Trims still relearning after battery disconnection
+  possible_causes:
+    - Leaking injector or high fuel pressure
+    - Canister purge valve stuck open
+    - MAF over-reporting
+    - Coolant temperature sensor reading cold
+  verification_steps:
+    - Note whether it follows refuelling
+    - Check coolant_temp is plausible when fully warm
+    - Engine off, check the dipstick for a fuel smell or over-full oil
+    - Inspect the MAF and its connector
+  contradicting_evidence:
+    - Upstream O2 reads lean at the same time (sensor bias)
+    - Fades within one tank of fuel
+  references:
+    - "https://www.fordtechservice.dealerconnection.com/vdirs/diagnostics/pdf/OBDSM404.pdf"
+    - "https://www.aa1car.com/library/what_is_fuel_trim.htm"
+    - "https://www.vehicleservicepros.com/industry-news/article/53089875/fuel-trim-finding-a-vacuum-leak-and-performance-issues-using-fuel-trim-data-2018-02-15"
+
+- id: RD-FUEL-005
+  title: Fuel trim differs between banks
+  category: FUEL
+  severity: low
+  confidence: 0.6
+  description: A split between banks makes shared causes (MAF, fuel pressure) less likely and narrows the search to one side.
+  signals: [stft1, ltft1, stft2, ltft2, coolant_temp, rpm, speed, throttle]
+  optional_signals: [fuel_status]
+  logic: >-
+    V6 only. In warm closed_loop during idle or cruise, fire if |median tft1 - median tft2| >= 10 points for 120 s. Raise to medium if >= 15 points
+    or if it recurs in 3 sessions. Name the bank further from zero as the suspect bank.
+  parameters: {difference_pct: 10, difference_medium_pct: 15, repeat_count: 3}
+  sustain_s: 120
+  min_samples: 12
+  threshold_basis: A Motor Magazine case calls about 10 points between banks far too much. 15 points and the durations are engineering judgement.
+  applicability: Disabled on the 2.3L and until bank 2 PIDs are confirmed supported.
+  false_positives:
+    - Banks sampled seconds apart during a transient; the medians reduce this
+    - Uneven relearning after a battery disconnect
+  possible_causes:
+    - Intake gasket or vacuum leak at one bank
+    - Exhaust leak before one upstream O2 sensor
+    - Ageing or biased upstream O2 sensor
+    - Restricted or leaking injector on that bank
+    - Misfire on that bank
+  verification_steps:
+    - Check for misfire codes on the suspect bank
+    - On a cold start outdoors, listen for exhaust ticking on that side
+    - Inspect that side's intake runners and hoses with the engine off
+  contradicting_evidence:
+    - Split disappears once fully warm
+    - Both banks shift together on the next trip
+  references:
+    - "https://www.motor.com/magazine/pdfs/102003_05.pdf"
+    - "https://www.fordtechservice.dealerconnection.com/vdirs/diagnostics/pdf/OBDSM404.pdf"
+
+- id: RD-AIR-001
+  title: Idle airflow outside the expected range
+  category: AIR
+  severity: low
+  confidence: 0.4
+  description: Coarse MAF sanity check. Meant to support fuel-trim findings, never to condemn a MAF alone.
+  signals: [maf, rpm, coolant_temp, throttle, speed, ltft1, stft1]
+  logic: >-
+    During warm idle with rpm 550-950, take the 60 s median maf. With confirmed displacement D litres, fire if maf < 0.6 x D or maf > 2.0 x D g/s.
+    With the engine unconfirmed, fire only if maf < 1.4 or maf > 8.0 g/s. Raise to medium only if |tft1| >= 12 % in the same window. Once a
+    baseline exists, prefer deviation >= 30 % from it.
+  parameters: {low_factor: 0.6, high_factor: 2.0, unknown_low_gs: 1.4, unknown_high_gs: 8.0, baseline_deviation_pct: 30}
+  sustain_s: 60
+  min_samples: 10
+  threshold_basis: >-
+    Rule of thumb is about 1 g/s per litre, but one test of nine healthy vehicles found it 27 % off on average. The wide factors are engineering judgement.
+  applicability: All engines. Needs displacement for useful sensitivity.
+  false_positives:
+    - A/C, power steering or electrical load raising idle airflow
+    - Idle in gear
+    - High altitude
+  possible_causes:
+    - Dirty MAF element or air leak after the MAF (low)
+    - High idle speed or extra engine load (high)
+    - MAF wiring or connector fault
+  verification_steps:
+    - Park, A/C and lights off, log 2 min of warm idle
+    - Engine off, check the intake tube clamps, filter and MAF connector
+    - Compare with fuel trims before buying parts
+  contradicting_evidence:
+    - Fuel trims within +/-8 % at idle and cruise (MAF is probably reading correctly)
+  references:
+    - "https://www.aa1car.com/library/maf_sensors.htm"
+    - "https://gearsmagazine.com/magazine/mass-air-flow-misconceptions/"
+
+- id: RD-AIR-002
+  title: Measured airflow low for rpm at wide throttle
+  category: AIR
+  severity: medium
+  confidence: 0.45
+  description: At wide-open throttle, measured airflow should approach what displacement and rpm imply. A shortfall means under-reported or genuinely restricted air.
+  signals: [maf, rpm, throttle, intake_temp, engine_load]
+  optional_signals: [baro]
+  logic: >-
+    Needs confirmed displacement D. When throttle >= closed_thr + 55 points and rpm 2500-4500, and rpm and maf are polled <= 1 s apart, compute
+    expected = (rpm / 120) x D x 1.184 x (298 / (intake_temp + 273)) x (baro / 101.3), using baro = 101.3 if unsupported. ve = 100 x maf / expected.
+    Fire if median ve < 65 % over >= 4 samples in total across the session.
+  parameters: {ve_min_pct: 65, rpm_min: 2500, rpm_max: 4500, throttle_above_closed: 55, air_density_kg_m3: 1.184}
+  sustain_s: 0
+  min_samples: 4
+  threshold_basis: >-
+    Formula is ideal four-stroke airflow (g/s, D in litres). A trade source treats about 90 % as good; 65 % is engineering judgement, set low because
+    the engine is unconfirmed and samples are not simultaneous.
+  applicability: Off until displacement is confirmed. Passive only; never ask the driver to perform wide-throttle runs for it.
+  false_positives:
+    - rpm and maf sampled at different moments during a shift
+    - High altitude without baro
+    - Wrong displacement configured
+  possible_causes:
+    - Dirty MAF sensor under-reporting
+    - Clogged air filter or collapsed intake tube
+    - Restricted exhaust or catalyst
+    - Intake runner control stuck closed (2.3L)
+  verification_steps:
+    - Inspect the air filter and intake path
+    - Look at loaded fuel trims. High positive suggests the MAF; normal trims suggest a real restriction
+    - Have exhaust back-pressure checked by a shop
+  contradicting_evidence:
+    - Loaded trims normal and full power felt
+    - Throttle did not really reach wide open
+  references:
+    - "https://gearsmagazine.com/magazine/mass-air-flow-misconceptions/"
+    - "https://www.aa1car.com/library/maf_sensors.htm"
+    - "https://www.fordtechservice.dealerconnection.com/vdirs/diagnostics/pdf/OBDSM404.pdf"
+
+- id: RD-MISF-001
+  title: Misfire code present
+  category: MISF
+  severity: high
+  confidence: 0.85
+  description: The PCM detected misfires from crankshaft speed. Continued misfire can overheat and ruin the catalyst.
+  signals: [rpm, engine_load, stft1, stft2]
+  inputs: [dtc, mil]
+  logic: >-
+    Fire if any of P0300-P0306 or P0316 is stored or pending. A single P0301-P0306 names the cylinder; P0300 or several cylinders means a shared cause.
+    Raise to critical only if the user reports a flashing check-engine lamp. Codes P0305 and P0306 on a confirmed 2.3L are invalid data, so report
+    those through RD-DATA-001. Correlate with trims at the time; lean trims suggest air or fuel, normal trims suggest ignition.
+  parameters: {codes: [P0300, P0301, P0302, P0303, P0304, P0305, P0306, P0316]}
+  sustain_s: 0
+  min_samples: 1
+  threshold_basis: >-
+    Sourced. Ford's typical emissions threshold is 1-2 % misfire; the catalyst-damage threshold runs from 40 % at idle to 4 % at high rpm and load.
+  applicability: P0301-P0304 on all engines, P0305-P0306 on V6 only. P0307-P0308 do not apply to this truck.
+  false_positives:
+    - Severely rough roads
+    - Misfire from running very low on fuel
+    - Historic code from an already repaired fault
+  possible_causes:
+    - Worn plugs or plug wires
+    - Failing coil pack
+    - Vacuum leak or low fuel pressure (several cylinders)
+    - Injector fault (single cylinder)
+    - Low compression
+  verification_steps:
+    - If the lamp is flashing, ease off and stop driving as soon as practical
+    - Engine off and cold, inspect plug wires, coil and connectors for cracks, carbon tracks or moisture
+    - Check plug age and gap against the owner's guide
+    - Save the freeze frame before any repair; do not clear codes first
+  contradicting_evidence:
+    - Code does not return over several complete drive cycles after repair
+    - P0315 or P1309 also present (misfire detection itself is impaired)
+  references:
+    - "https://www.fordtechservice.dealerconnection.com/vdirs/diagnostics/pdf/OBDSM404.pdf"
+    - "https://arb.ca.gov/regact/obd02/fro1968-2.pdf"
+    - "https://www.manualsdir.com/manuals/602442/ford-2004-ranger-v1.html?page=231"
+    - "https://www.dmv.de.gov/vehicleservices/inspections/pdfs/dtc_list.pdf"
+
+- id: RD-O2-001
+  title: Upstream O2 sensor not switching
+  category: O2
+  severity: medium
+  confidence: 0.65
+  description: In closed loop an upstream sensor keeps crossing between lean and rich. Staying on one side points to a sensor, wiring or true mixture fault.
+  signals: [o2_b1s1, o2_b2s1, o2_b1s2, o2_b2s2, stft1, stft2, coolant_temp, engine_load, rpm]
+  optional_signals: [fuel_status]
+  logic: >-
+    In warm closed_loop with engine_on >= 180 s and engine_load 20-60 %, per upstream sensor, fire if every fresh sample stays on the same side of
+    0.45 V for 90 s with >= 20 samples. Label lean if all < 0.45 V, rich if all > 0.45 V. Also fire if any O2 signal exceeds 1.1 V for 5 s (heater
+    or supply short). Do NOT compute switching frequency; the poll rate aliases it.
+  parameters: {switch_point_v: 0.45, over_voltage_v: 1.1, min_load_pct: 20, max_load_pct: 60, min_engine_on_s: 180}
+  inputs: [dtc]
+  sustain_s: 90
+  min_samples: 20
+  threshold_basis: >-
+    Ford flags > 60 s since the last switch in closed loop at 20-60 % load after 180 s, and over 1.1 V as overvoltage. 90 s and 20 samples are
+    judgement for sparse polling; for a healthy sensor, 20 independent one-sided samples would be about a 1 in 500,000 event.
+  applicability: Bank 2 on V6 only. Assumes narrowband sensors.
+  false_positives:
+    - Open loop not recognised (fuel_status unsupported)
+    - Sustained hill climb with enrichment, or fuel cut on a descent
+  possible_causes:
+    - Real lean or rich condition beyond trim authority
+    - Aged or contaminated sensor
+    - Heater circuit fault or damaged wiring
+    - Exhaust leak near the sensor
+  verification_steps:
+    - Check for P0135, P0155, P1131, P1132, P1151 or P1152
+    - Compare with trims. Stuck lean with trims at maximum means a real lean fault or a dead sensor
+    - Exhaust cold and engine off, inspect the connector and harness for melting
+  contradicting_evidence:
+    - Other bank shows the same side at the same time (shared mixture fault)
+    - Sensor responds normally during a throttle change
+  references:
+    - "https://www.fordtechservice.dealerconnection.com/vdirs/diagnostics/pdf/OBDSM404.pdf"
+    - "https://www.aa1car.com/library/o2sensor.htm"
+
+- id: RD-EMIS-001
+  title: Downstream O2 as active as upstream (possible catalyst wear)
+  category: EMIS
+  severity: low
+  confidence: 0.35
+  description: Weak, trend-only indicator. A healthy catalyst smooths the downstream signal.
+  signals: [o2_b1s1, o2_b1s2, o2_b2s1, o2_b2s2, coolant_temp, speed, rpm, maf, throttle]
+  optional_signals: [fuel_status]
+  logic: >-
+    Only in cruise, warm, closed_loop, engine_on >= 330 s, maf 7.5-38 g/s. Over >= 300 s in total, with >= 100 samples per sensor, compute
+    R = stdev(downstream) / stdev(upstream) per bank. Require upstream stdev >= 0.15 V (otherwise the sensor is lazy and R is meaningless). Fire if
+    R >= 0.70 in 3 separate sessions. A stored P0420 or P0430 fires at medium with confidence 0.7.
+  parameters: {ratio: 0.70, min_upstream_stdev_v: 0.15, repeat_count: 3, min_engine_on_s: 330, maf_min_gs: 7.5, maf_max_gs: 38}
+  inputs: [dtc]
+  sustain_s: 300
+  min_samples: 100
+  threshold_basis: >-
+    Entry gates come from Ford's catalyst monitor (330 s, 1-5 lb/min airflow). Ford's fail limits are 0.75 per bank or 0.60 for a Y-pipe, but for
+    switch or signal-length ratio, not standard deviation. The 0.70 figure is an engineering-judgement analogue and needs real data.
+  applicability: Some V6 layouts use one shared downstream sensor (Y-pipe); detect from supported PIDs.
+  false_positives:
+    - Exhaust leak near the downstream sensor
+    - Rich or lean running, or misfire
+    - Too few samples or unsteady driving
+  possible_causes:
+    - Catalyst ageing or contamination
+    - Earlier misfire or oil burning that damaged the catalyst
+    - Downstream sensor or wiring fault
+  verification_steps:
+    - Resolve misfire, trim and upstream sensor findings first
+    - Parked and cold, check for exhaust leaks and sensor wiring damage
+    - Ask a shop to read Mode 06 catalyst results
+  contradicting_evidence:
+    - Catalyst monitor complete with no P0420 or P0430 pending
+  references:
+    - "https://www.fordtechservice.dealerconnection.com/vdirs/diagnostics/pdf/OBDSM404.pdf"
+    - "https://www.aa1car.com/library/p0420_dtc.htm"
+
+- id: RD-EMIS-002
+  title: Emissions readiness was reset
+  category: EMIS
+  severity: info
+  confidence: 0.8
+  description: Monitors went from complete to incomplete, so fault memory was cleared or the PCM lost keep-alive power. Recent codes may be hidden.
+  signals: [adapter_voltage, ltft1]
+  inputs: [readiness, dtc]
+  logic: >-
+    Compare readiness with the previous session. Fire if >= 2 supported non-continuous monitors changed from complete to incomplete, or P1000 newly
+    appears. Raise to medium if adapter_voltage was < 11.0 V in the last or current session, if P0603 or P1633 is present, or if it happens
+    >= 2 times in 30 days without a user-logged battery disconnect or code clear. List codes seen before the reset as "unverified, may return".
+  parameters: {min_monitors: 2, low_volts: 11.0, repeat_count: 2, repeat_window_days: 30}
+  sustain_s: 0
+  min_samples: 1
+  threshold_basis: >-
+    Ford states that battery disconnection or code clearing sets readiness to not-ready, and that OBD monitoring is suspended below 11.0 V. The repeat
+    rule is engineering judgement.
+  applicability: All engines. RangerDanger is read-only and never clears codes itself.
+  false_positives:
+    - Battery service or a code clear by a shop or another tool
+    - Corrupted readiness response (require two identical reads)
+  possible_causes:
+    - Codes cleared with a scan tool
+    - Battery disconnected or replaced
+    - Very low battery voltage during cranking
+    - Loose battery terminal or keep-alive feed fault
+  verification_steps:
+    - Ask who last worked on the truck, and log it
+    - Engine off, check battery terminals are tight and clean
+    - Drive normally and watch monitors complete before an emissions test
+  contradicting_evidence:
+    - Monitors were already incomplete last session
+    - Learned fuel trims were kept (suggests a bad read, not a reset)
+  references:
+    - "https://www.fordtechservice.dealerconnection.com/vdirs/diagnostics/pdf/OBDSM404.pdf"
+    - "https://www.law.cornell.edu/cfr/text/40/85.2222"
+    - "https://www.manualsdir.com/manuals/602443/ford-2004-ranger-v2.html?page=188"
+    - "https://www.vehicleservicepros.com/training-and-resources/tech-tips/article/21077195/ask-the-expert-what-does-a-p1000-dtc-code-mean-for-a-technician"
+
+- id: RD-COMM-001
+  title: Vehicle communication degraded
+  category: COMM
+  severity: medium
+  confidence: 0.6
+  description: Too many requests are failing. Treat other findings from this window with caution.
+  signals: [adapter_voltage, rpm]
+  inputs: [collector_events]
+  optional_signals: [latency_ms]
+  logic: >-
+    Count replies of NO DATA, BUS ERROR, DATA ERROR, checksum failure or timeout over a rolling 60 s with >= 30 requests, only for PIDs the PCM has
+    already answered this session. Fire if failures >= 20 %. Raise to high if every PID fails for 15 s while adapter_voltage stays > 11.5 V and the
+    engine was running just before. Suppress for 10 s after start and at key-off (voltage falls from charging level and all PIDs stop together).
+  parameters: {failure_pct: 20, window_s: 60, min_requests: 30, total_loss_s: 15}
+  sustain_s: 60
+  min_samples: 30
+  threshold_basis: Error meanings come from the ELM327 data sheet. The 20 % and 15 s limits are engineering judgement.
+  applicability: J1850 PWM vehicles; needs the polling schedule to respect bus timing.
+  false_positives:
+    - Key switched off
+    - Polling faster than the bus or adapter can handle
+    - Bluetooth or USB dropouts on the computer side
+  possible_causes:
+    - Clone adapter or loose OBD plug
+    - Polling interval too short for J1850
+    - Wiring or pin damage in the OBD connector
+    - PCM power or ground fault
+    - Another module disturbing the bus
+  verification_steps:
+    - Reseat the adapter and inspect the port pins with the key off
+    - Increase the minimum request interval and retry
+    - Try a different adapter or cable
+  contradicting_evidence:
+    - Failures limited to one PID (unsupported or slow PID)
+    - Clean data with another adapter
+  references:
+    - "https://www.scantool.net/scantool/downloads/103/elm327dsh.pdf"
+
+- id: RD-COMM-002
+  title: Repeated adapter resets or dropouts with voltage dips
+  category: COMM
+  severity: medium
+  confidence: 0.55
+  description: Links communication loss to supply voltage, so a power problem is not mistaken for several module faults.
+  signals: [adapter_voltage, module_voltage, rpm]
+  inputs: [collector_events, dtc]
+  logic: >-
+    Event-count correlation. Within 10 min, outside the 10 s after cranking, count LV RESET messages, unexpected adapter banners and reconnects. Fire
+    if count >= 3, or if count >= 2 and voltage < 11.5 V or a drop >= 1.0 V between samples occurred within 5 s of each. While active, lower the
+    confidence of every other open finding by half.
+  parameters: {count: 3, count_with_dip: 2, window_s: 600, low_volts: 11.5, drop_v: 1.0, proximity_s: 5}
+  sustain_s: 0
+  min_samples: 2
+  threshold_basis: LV RESET meaning comes from the ELM327 data sheet. Ford suspends monitors below 11.0 V. Counts and windows are engineering judgement.
+  applicability: All engines.
+  false_positives:
+    - USB power saving on the laptop
+    - Loose adapter in the port
+  possible_causes:
+    - Loose or corroded battery terminal or ground
+    - Weak battery or charging fault
+    - Poor OBD port power or ground contact
+    - Faulty adapter
+  verification_steps:
+    - Engine off, check for movement at the battery terminals and main grounds
+    - Support the adapter so it cannot move, and repeat
+    - Compare event times with bumps, steering or A/C use
+  contradicting_evidence:
+    - Voltage flat through every dropout (adapter or computer link)
+  references:
+    - "https://www.scantool.net/scantool/downloads/103/elm327dsh.pdf"
+    - "https://www.fordtechservice.dealerconnection.com/vdirs/diagnostics/pdf/OBDSM404.pdf"
+    - "https://www.aa1car.com/library/2003/us20310.htm"
+
+- id: RD-PLAUS-001
+  title: Coolant and intake temperatures disagree after a cold soak
+  category: PLAUS
+  severity: low
+  confidence: 0.7
+  description: After a long rest both sensors should sit near ambient. A gap shows one is biased, which would distort fuelling and other rules.
+  signals: [coolant_temp, intake_temp, run_time, rpm]
+  optional_signals: [ambient_temp]
+  logic: >-
+    Once per session, using the first valid pair within 60 s of connection and engine_on <= 30 s, after a known engine-off soak >= 6 h. Fire low if
+    |coolant_temp - intake_temp| >= 10 C. Raise to medium if >= 28 C, or if either reads <= -38 C or >= 140 C (open or shorted circuit).
+    Needs 2 consecutive eligible sessions, except for the open/short case.
+  parameters: {diff_low_c: 10, diff_medium_c: 28, soak_h: 6, open_circuit_c: -38, short_circuit_c: 140, repeat_count: 2}
+  sustain_s: 0
+  min_samples: 2
+  threshold_basis: >-
+    A trade source expects agreement within a degree or two. Ford's rationality test uses a 6 h soak and 50 F (28 C). 10 C is engineering judgement
+    between the two. Open and short limits are judgement.
+  applicability: All engines. Skip when soak time is unknown.
+  false_positives:
+    - Engine block heater
+    - Sun on one side, or truck moved from a garage to outdoor cold
+    - Engine started briefly while RangerDanger was not recording
+  possible_causes:
+    - Coolant or cylinder-head temperature sensor biased
+    - Intake temperature sensor biased
+    - Corroded connector
+  verification_steps:
+    - Leave overnight, key on without starting, and read both against a thermometer
+    - The sensor furthest from the thermometer is the suspect
+    - Key off, inspect that connector
+  contradicting_evidence:
+    - Both agree on the next overnight soak
+  references:
+    - "https://www.aa1car.com/library/coolant_sensors.htm"
+    - "https://www.fordtechservice.dealerconnection.com/vdirs/diagnostics/pdf/OBDSM404.pdf"
+
+- id: RD-PLAUS-002
+  title: Throttle position and engine load disagree
+  category: PLAUS
+  severity: medium
+  confidence: 0.45
+  description: Open throttle with little airflow, or high load with a closed throttle, suggests a TP or MAF signal fault.
+  signals: [throttle, engine_load, rpm, maf, coolant_temp]
+  inputs: [dtc]
+  logic: >-
+    When coolant_temp >= 38 C and rpm 1000-3800, with throttle and engine_load polled <= 1 s apart and throttle steady within 3 points for 3 s.
+    Fire if (throttle >= 50 % and engine_load < 30 %) or (throttle <= closed_thr + 2 and engine_load > 60 %), on >= 4 samples spanning >= 6 s.
+    P0068 or P1121 fires it at once.
+  parameters: {throttle_open_pct: 50, load_low_pct: 30, load_high_pct: 60, rpm_min: 1000, rpm_max: 3800, min_coolant_c: 38}
+  sustain_s: 6
+  min_samples: 4
+  threshold_basis: >-
+    Adapted from Ford's MAF/TP check (load > 60 % with TP < 2.4 V, or load < 30 % with TP > 2.4 V; 2.4 V is about 48 % of 5 V; 3 s). The
+    closed-throttle arm is stricter than Ford's, by judgement, because generic load can read high at low rpm.
+  applicability: All engines. Tune the load limits from real logs, since scan-tool load scaling varies.
+  false_positives:
+    - Samples from different moments of a throttle movement
+    - Clutch-in revving on a manual truck
+  possible_causes:
+    - Worn throttle position sensor
+    - MAF under-reporting or disconnected intake tube
+    - Sticking throttle plate or cable
+    - Wiring or 5 V reference fault
+  verification_steps:
+    - Key on, engine off, press the pedal slowly and check throttle rises smoothly without jumps
+    - Engine off, check the throttle plate and cable move freely and return
+    - Inspect the intake tube between MAF and throttle
+  contradicting_evidence:
+    - Key-on sweep is smooth and airflow tracks rpm (a sampling artefact)
+  references:
+    - "https://www.fordtechservice.dealerconnection.com/vdirs/diagnostics/pdf/OBDSM404.pdf"
+
+- id: RD-PLAUS-003
+  title: Vehicle speed missing while clearly driving
+  category: PLAUS
+  severity: medium
+  confidence: 0.55
+  description: Zero speed at sustained rpm and load suggests a lost speed signal, which also affects shifting and idle control.
+  signals: [speed, rpm, engine_load, throttle]
+  inputs: [dtc]
+  logic: >-
+    Fire if speed == 0 (fresh replies, not missing) while rpm >= 2400 and engine_load >= 50 % for 10 s. Also fire if speed drops from >= 40 km/h to 0
+    between samples <= 3 s apart while rpm stays >= 1200, and stays 0 for 5 s. P0500 or P0720 fires it at once.
+  parameters: {rpm_min: 2400, load_min_pct: 50, drop_from_kmh: 40, drop_window_s: 3}
+  sustain_s: 10
+  min_samples: 5
+  threshold_basis: Adapted from Ford's P0500 check for manual transmissions (50 % load, 2400 rpm). The 10 s duration and the sudden-drop arm are engineering judgement.
+  applicability: All. On most Fords of this year the PCM calculates speed from the transmission output shaft sensor.
+  false_positives:
+    - Wheelspin or stuck in mud or sand
+    - Revving in neutral (load normally stays below 50 %)
+    - Hard stop, if samples are sparse
+  possible_causes:
+    - Output shaft or vehicle speed sensor fault
+    - Damaged sensor wiring or connector
+    - Transmission slipping or not engaged
+  verification_steps:
+    - Ask whether the speedometer dropped at the same moment
+    - Parked, engine off and cool, wheels chocked, look for damaged sensor wiring without jacking the truck
+    - Check for P0500, P0720 or P0715
+  contradicting_evidence:
+    - Speedometer worked throughout (request or sampling problem)
+  references:
+    - "https://www.fordtechservice.dealerconnection.com/vdirs/diagnostics/pdf/OBDSM404.pdf"
+
+- id: RD-IDLE-001
+  title: Unstable or wrong idle speed
+  category: IDLE
+  severity: low
+  confidence: 0.6
+  description: Warm idle hunts, or sits away from this truck's normal value.
+  signals: [rpm, speed, throttle, coolant_temp, stft1, ltft1, adapter_voltage]
+  inputs: [dtc]
+  logic: >-
+    In idle with coolant_temp >= 66 C and engine_on >= 60 s, ignoring 15 s after the vehicle stops, over a 60 s window. Fire if p95(rpm) - p5(rpm)
+    >= 200, or if median rpm is >= baseline + 200 or <= baseline - 100 for 30 s. Without a baseline, use only < 500 or > 1100 rpm. Raise to medium
+    with P0505, P0506, P0507, P1506 or P1507, or if RD-FUEL-002 or RD-MISF-001 is also open.
+  parameters: {spread_rpm: 200, over_rpm: 200, under_rpm: 100, abs_low_rpm: 500, abs_high_rpm: 1100, min_coolant_c: 66}
+  sustain_s: 60
+  min_samples: 15
+  threshold_basis: >-
+    Ford's typical idle-control fault limits are 100 rpm under and 200 rpm over target (its own narrative text swaps them), at 150 F (66 C) or more.
+    The spread and absolute limits are engineering judgement; no sourced 2004 Ranger idle target was found.
+  applicability: All engines. Learn baselines separately with A/C on and in gear if known.
+  false_positives:
+    - A/C compressor cycling
+    - Steering input at standstill
+    - Idle relearning after battery disconnection, which the owner's guide describes
+  possible_causes:
+    - Dirty or sticking idle air control valve or throttle body
+    - Vacuum leak
+    - EGR valve or purge valve leaking at idle
+    - Ignition misfire
+    - Low system voltage
+  verification_steps:
+    - Parked outdoors, A/C and accessories off, log 2 min of warm idle
+    - Repeat with the A/C on
+    - Engine off, inspect vacuum hoses, PCV and throttle body for deposits
+  contradicting_evidence:
+    - Swings match A/C cycling exactly
+    - Normal again within a few trips of a battery disconnect
+  references:
+    - "https://www.fordtechservice.dealerconnection.com/vdirs/diagnostics/pdf/OBDSM404.pdf"
+    - "https://www.manualsdir.com/manuals/602443/ford-2004-ranger-v2.html?page=188"
+
+- id: RD-IDLE-002
+  title: Engine stalled
+  category: IDLE
+  severity: medium
+  confidence: 0.6
+  description: The engine stopped while the ignition stayed on. At speed this also removes engine-driven steering assistance.
+  signals: [rpm, speed, adapter_voltage, coolant_temp]
+  inputs: [dtc]
+  logic: >-
+    Fire if rpm goes from >= 400 to 0 and the PCM keeps answering with rpm == 0 for 5 s (normal key-off ends replies instead). Raise to high if
+    speed was >= 10 km/h at the last running sample, or if >= 2 stalls occur within 7 days. Record coolant_temp, voltage and the previous 30 s.
+  parameters: {zero_rpm_s: 5, moving_kmh: 10, repeat_count: 2, repeat_window_days: 7}
+  sustain_s: 5
+  min_samples: 3
+  threshold_basis: Engineering judgement. It relies on the PCM answering while the key is on and going silent soon after key-off; confirm this on the truck while parked.
+  applicability: All engines. A clutch stall on a manual truck is indistinguishable; allow a user label.
+  false_positives:
+    - Key turned back to on instead of off
+    - Clutch stall by the driver
+    - PCM staying awake for several seconds after key-off
+  possible_causes:
+    - Idle air control or vacuum leak problem
+    - Crankshaft position signal loss
+    - Fuel pump, relay or tripped inertia switch
+    - Voltage loss or loose battery connection
+    - Anti-theft system fault (P1260)
+  verification_steps:
+    - Check for P0320, P0340, P1260 and voltage dips at the same time
+    - Note hot or cold, fuel level and whether it restarts at once
+    - Parked, confirm the anti-theft lamp behaves normally at key-on
+  contradicting_evidence:
+    - Driver confirms turning the key off
+  references:
+    - "https://www.fordtechservice.dealerconnection.com/vdirs/diagnostics/pdf/OBDSM404.pdf"
+    - "https://www.aa1car.com/trouble-codes/ford_codes_p1000-p1299.htm"
+
+- id: RD-LOAD-001
+  title: Idle load higher than this truck's normal
+  category: LOAD
+  severity: low
+  confidence: 0.4
+  description: Baseline rule only. A rising load at the same idle speed means more drag, less efficiency or a changed airflow reading.
+  signals: [engine_load, maf, rpm, coolant_temp, speed, throttle, adapter_voltage]
+  logic: >-
+    Needs a baseline from >= 5 sessions. In idle and warm, take the 60 s median engine_load with rpm within +/-75 of baseline rpm. Fire if load >=
+    baseline + 8 points AND maf >= baseline x 1.2, in 3 of the last 5 sessions. Do not use any absolute load limit.
+  parameters: {load_delta_pct: 8, maf_ratio: 1.2, repeat_count: 3, repeat_window_sessions: 5, rpm_tolerance: 75}
+  sustain_s: 60
+  min_samples: 10
+  threshold_basis: Engineering judgement. Search results gave widely conflicting idle load values between engines and between generic and enhanced PIDs, so no fixed limit is used.
+  applicability: All engines. Keep separate baselines for A/C on and transmission in gear if the user labels them.
+  false_positives:
+    - A/C or defrost on
+    - In gear instead of park
+    - Alternator recharging a weak battery
+    - Cold weather drag
+  possible_causes:
+    - Accessory drag (A/C clutch, idler, power steering pump, alternator)
+    - Retarded timing or weak combustion
+    - MAF drift
+    - Dragging transmission or converter
+  verification_steps:
+    - Repeat parked with A/C and lights off
+    - Engine off and key removed, check the belt and pulleys for roughness or wobble
+    - Check voltage for heavy charging load
+  contradicting_evidence:
+    - maf unchanged while load rose (scaling or sampling issue)
+    - Returns to baseline with accessories off
+  references:
+    - "https://gearsmagazine.com/magazine/mass-air-flow-misconceptions/"
+
+- id: RD-TRANS-001
+  title: Transmission code present
+  category: TRANS
+  severity: high
+  confidence: 0.7
+  description: The PCM reported a transmission electrical or functional fault. Some mechanical transmission codes do not light the check-engine lamp.
+  signals: [speed, rpm, throttle, coolant_temp, adapter_voltage]
+  inputs: [dtc]
+  logic: >-
+    Fire high if any of P0705-P0708, P0715, P0720, P0730-P0736, P0740-P0749, P0750-P0770, P1714-P1717, P1740, P1742, P1744 or P1747 is stored or
+    pending. Fire medium for P0700 alone or fluid temperature codes P0710-P0713, P1713 and P1718. If P0562 or low-voltage evidence is also present, drop
+    one severity level and list voltage first. If >= 3 solenoid codes appear together, suggest a shared connector, power or ground cause.
+  parameters: {shared_cause_count: 3}
+  sustain_s: 0
+  min_samples: 1
+  threshold_basis: Code meanings are sourced. Severity and the shared-cause count are engineering judgement.
+  applicability: Automatic trucks only, apart from P0720 (speed). Read codes every session even with no lamp lit.
+  false_positives:
+    - Low voltage during cranking
+    - Historic code after service
+  possible_causes:
+    - Solenoid, connector or harness fault
+    - Low or degraded transmission fluid
+    - Speed sensor fault
+    - Torque converter clutch wear
+    - Internal clutch or band wear
+  verification_steps:
+    - Ask about slipping, harsh shifts or a flashing O/D OFF lamp; the owner's guide says to have that serviced soon
+    - Check fluid level and condition using the owner's guide procedure for this transmission
+    - Parked and cold, look for fluid leaks and damaged harness
+  contradicting_evidence:
+    - Firm shifts began right after a battery disconnect and faded (adaptive relearning)
+  references:
+    - "https://www.fordtechservice.dealerconnection.com/vdirs/diagnostics/pdf/OBDSM404.pdf"
+    - "https://www.manualsdir.com/manuals/602443/ford-2004-ranger-v2.html?page=12"
+    - "https://www.manualsdir.com/manuals/602443/ford-2004-ranger-v2.html?page=188"
+    - "https://www.aa1car.com/trouble-codes/ford_codes_p1700-p1999.htm"
+    - "https://www.dmv.de.gov/vehicleservices/inspections/pdfs/dtc_list.pdf"
+
+- id: RD-DTC-001
+  title: New trouble code
+  category: DTC
+  severity: medium
+  confidence: 0.8
+  description: A code appeared that was not present in the previous session. Severity comes from knowledge/dtc.yaml.
+  signals: [adapter_voltage, rpm]
+  inputs: [dtc, mil, freeze_frame]
+  logic: >-
+    Compare stored (Mode 03) and pending (Mode 07) code sets with the last session; require two identical reads. Fire once per new code. Stored = the
+    code's severity; pending only = one level lower. P1000 alone = info through RD-EMIS-002. Promote the same finding when pending becomes stored
+    instead of opening another. If >= 3 new codes appear together, open one grouped finding and test shared causes first, in the order low voltage,
+    shared sensor supply, then intake leak when P0171 and P0174 pair.
+  parameters: {confirm_reads: 2, group_count: 3}
+  sustain_s: 0
+  min_samples: 2
+  threshold_basis: Two-trip maturation (pending, then confirmed) is sourced. Grouping at 3 codes is engineering judgement.
+  applicability: All engines. Store raw bytes so an unknown code is still recorded.
+  false_positives:
+    - Corrupted response decoded as a code (hence two reads and a checksum)
+    - Code for hardware this truck does not have
+  possible_causes:
+    - The condition named by the code
+    - A fault elsewhere that upsets that monitor
+    - Low voltage or wiring affecting several circuits
+  verification_steps:
+    - Save the freeze frame and note the driving conditions
+    - Check voltage findings first, then the code's own causes
+    - Keep codes until diagnosis is finished; RangerDanger does not clear them
+  contradicting_evidence:
+    - Pending code gone after the next similar trip
+    - Code impossible for the confirmed engine
+  references:
+    - "https://www.fordtechservice.dealerconnection.com/vdirs/diagnostics/pdf/OBDSM404.pdf"
+    - "https://arb.ca.gov/regact/obd02/fro1968-2.pdf"
+    - "https://www.dmv.de.gov/vehicleservices/inspections/pdfs/dtc_list.pdf"
+
+- id: RD-DTC-002
+  title: Trouble code keeps coming back
+  category: DTC
+  severity: high
+  confidence: 0.75
+  description: A code returned after disappearing, so the earlier clear or repair probably did not fix the cause.
+  signals: [adapter_voltage, coolant_temp, speed, rpm]
+  inputs: [dtc, readiness, freeze_frame]
+  logic: >-
+    Keep a per-code history of present and absent sessions. Fire if the same code changes from absent to present >= 2 times within 60 days, or is
+    pending in >= 3 of the last 10 sessions without maturing (intermittent). An absence counts only if the related monitor completed, or for
+    continuous monitors if the engine ran warm >= 10 min. Attach the conditions common to all occurrences (cold or hot, idle or cruise, voltage).
+  parameters: {recurrences: 2, window_days: 60, intermittent_count: 3, intermittent_window_sessions: 10}
+  sustain_s: 0
+  min_samples: 1
+  threshold_basis: >-
+    Engineering judgement. California's rule lets a confirmed code self-erase after 40 fault-free warm-up cycles, so natural disappearance is possible.
+  applicability: All engines. Exclude P1000.
+  false_positives:
+    - Code cleared for convenience without any repair
+    - Two different faults that share one code
+  possible_causes:
+    - Root cause never repaired
+    - Intermittent wiring or connector fault
+    - Temperature-, vibration- or moisture-dependent fault
+    - Wrong part replaced because the code names a symptom
+  verification_steps:
+    - Compare freeze frames across occurrences for a common condition
+    - Engine off, gently check the related connector and harness for looseness and corrosion
+    - List repairs already done and what they ruled out
+  contradicting_evidence:
+    - Related monitor completes cleanly several times after repair
+  references:
+    - "https://arb.ca.gov/regact/obd02/fro1968-2.pdf"
+
+- id: RD-DATA-001
+  title: Signal data not trustworthy
+  category: DATA
+  severity: info
+  confidence: 0.8
+  description: Quality gate. Marks stale, frozen, impossible or too-sparse signals so other rules do not act on them.
+  signals: [rpm, speed, coolant_temp, intake_temp, engine_load, throttle, maf, stft1, ltft1, o2_b1s1, adapter_voltage, run_time]
+  inputs: [collector_events]
+  optional_signals: [latency_ms]
+  logic: >-
+    Per signal. STALE when not fresh. FROZEN when maf, engine_load or o2_b1s1 is byte-identical for >= 20 samples and >= 60 s while rpm varies by >=
+    300 (never apply this to temperatures, LTFT, or throttle at idle). IMPOSSIBLE when coolant_temp or intake_temp steps > 20 C between samples
+    <= 10 s apart, speed steps > 50 km/h within 2 s, rpm > 7000, or run_time decreases without a restart. SPARSE when the achieved interval is > 2 x a
+    rule's needed spacing. Fire when one signal is bad for 30 s; suppress rules needing it and show them as "not evaluated", never as "passed".
+  parameters: {frozen_samples: 20, frozen_s: 60, rpm_variation: 300, temp_step_c: 20, speed_step_kmh: 50, rpm_max: 7000}
+  sustain_s: 30
+  min_samples: 3
+  threshold_basis: Engineering judgement throughout. ELM327 documentation supports only the error types and the default 200 ms wait.
+  applicability: All engines; run before every other rule.
+  false_positives:
+    - Engine off with key on (values legitimately constant)
+    - Unsupported PID returning a fixed filler value
+  possible_causes:
+    - Too many PIDs in the polling rotation
+    - Clone adapter returning old or cached replies
+    - Sensor or wiring fault producing steps or fixed values
+    - Unsupported PID
+  verification_steps:
+    - Poll fewer signals and compare
+    - Parked, raise rpm gently in park or neutral and check maf, rpm and load all respond
+    - Compare with the dash gauges
+  contradicting_evidence:
+    - Same steps visible on the dash gauge (real sensor fault)
+  references:
+    - "https://www.scantool.net/scantool/downloads/103/elm327dsh.pdf"

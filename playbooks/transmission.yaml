@@ -1,0 +1,29 @@
+category: transmission
+title: Transmission
+needs_signals: [speed, rpm]
+safety:
+  - Park on level ground, apply the parking brake, switch the engine off and remove the key.
+  - If the truck slips or will not hold a gear, do not drive it.
+cannot_show:
+  - Fluid temperature, gear command or converter slip. They need Ford-specific data this release does not request.
+hypotheses:
+  - id: trans_electrical
+    title: Solenoid, sensor or connector fault
+    prior: 0.32
+    supports:
+      - {because: A solenoid or sensor code was set, weight: 0.15, rules: [RD-TRANS-001, RD-TRANS-002]}
+      - {because: Low voltage was recorded in the same session, weight: 0.20, rules: [RD-ELEC-001, RD-ELEC-004, RD-ELEC-007]}
+    verify:
+      - Have a transmission shop read the Ford-specific codes and check the main connector.
+  - id: trans_fluid
+    title: Low or worn transmission fluid
+    prior: 0.28
+    verify:
+      - Have the fluid level and condition checked. Some Ranger automatics have no dipstick and need a lift.
+  - id: trans_internal
+    title: Internal wear, such as the converter clutch
+    prior: 0.20
+    supports:
+      - {because: A converter clutch or ratio code was set, weight: 0.20, dtc: "P074[0-4]|P073[0-9]"}
+    verify:
+      - Get a professional diagnosis before accepting a rebuild quote.

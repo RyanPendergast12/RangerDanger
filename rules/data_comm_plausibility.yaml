@@ -1,0 +1,134 @@
+- id: RD-COMM-001
+  title: Vehicle communication degraded
+  category: communication
+  severity: medium
+  confidence: 0.6
+  description: Many requests failed or came back damaged within a minute.
+  applicability: Any vehicle.
+  condition: {event: comm_error, window_s: 60, count_ge: 40}
+  threshold_basis: Engineering judgement. It sits above the burst that an ordinary key-off produces.
+  false_positives:
+    - Low-quality or counterfeit adapter
+    - Bluetooth interference or range
+  references: [ELM327-DS]
+
+- id: RD-COMM-002
+  title: Connection drops and recovers
+  category: communication
+  severity: medium
+  confidence: 0.55
+  description: The adapter link dropped and came back, or the adapter restarted itself, more than once.
+  applicability: Any vehicle. A single key-off does not count because the link does not recover.
+  condition:
+    any:
+      - {event: reconnected, window_s: 600, count_ge: 2}
+      - {event: adapter_reset, window_s: 600, count_ge: 3}
+  threshold_basis: LV RESET is the adapter's own low-voltage restart message. Counts and windows are judgement.
+  false_positives:
+    - Adapter loose in the OBD port
+    - USB power saving on the laptop
+  references: [ELM327-DS, FORD-OBDSM404]
+
+- id: RD-DATA-001
+  title: Signal stopped updating
+  category: data_quality
+  severity: low
+  confidence: 0.8
+  description: A signal that the truck supports has not answered for over a minute while others still do. Rules that need it are blind.
+  applicability: Any vehicle.
+  condition:
+    all:
+      - {signal: latency_ms, agg: age, op: "<", value: 5}
+      - any:
+          - {signal: rpm, agg: age, op: ">", value: 60}
+          - {signal: coolant_temp, agg: age, op: ">", value: 75}
+          - {signal: maf, agg: age, op: ">", value: 60}
+          - {signal: speed, agg: age, op: ">", value: 60}
+          - {signal: adapter_voltage, agg: age, op: ">", value: 60}
+  threshold_basis: Engineering judgement, longer than the slowest expected polling cycle.
+  false_positives:
+    - A very slow adapter with a long polling rotation
+  references: [ELM327-DS]
+
+- id: RD-DATA-002
+  title: Replies are very slow
+  category: data_quality
+  severity: low
+  confidence: 0.8
+  description: Average response time is so long that brief faults will be missed.
+  applicability: Any vehicle.
+  condition: {signal: latency_ms, agg: mean, window_s: 60, min_samples: 15, op: ">", value: 500}
+  threshold_basis: Engineering judgement. A J1850 reply normally takes around a tenth of a second.
+  false_positives:
+    - Computer under heavy load
+  references: [ELM327-DS]
+
+- id: RD-PLAUS-001
+  title: Coolant reads much colder than intake air
+  category: plausibility
+  severity: medium
+  confidence: 0.7
+  description: A running engine's coolant should not be far colder than the air entering it.
+  applicability: Any engine.
+  condition:
+    all:
+      - {signal: engine_on_s, op: ">=", value: 20}
+      - {signal: coolant_temp, op: "<", than: {signal: intake_temp, plus: -15}}
+  for_s: 20
+  threshold_basis: Judgement between trade advice (within a degree or two when cold) and Ford's 28 °C rationality test.
+  false_positives:
+    - Truck moved from a cold place into hot sun shortly before starting
+  references: [AA1-ECT, FORD-OBDSM404]
+
+- id: RD-PLAUS-002
+  title: Throttle and engine load disagree
+  category: plausibility
+  severity: medium
+  confidence: 0.45
+  description: The throttle sensor reports at least half open while the engine is barely loaded.
+  applicability: Any engine.
+  condition:
+    all:
+      - {signal: rpm, op: ">", value: 500}
+      - {signal: throttle, agg: min, window_s: 8, min_samples: 4, op: ">=", value: 50}
+      - {signal: engine_load, agg: max, window_s: 8, min_samples: 4, op: "<", value: 30}
+  threshold_basis: Adapted from Ford's MAF and throttle comparison (load below 30 % with throttle near half).
+  false_positives:
+    - Long descent with the throttle held open
+  references: [FORD-OBDSM404]
+
+- id: RD-PLAUS-003
+  title: Vehicle speed missing while driving
+  category: plausibility
+  severity: medium
+  confidence: 0.55
+  description: Speed reads zero while the engine is pulling hard at high revs, or the PCM reported a speed sensor fault.
+  applicability: Any engine.
+  condition:
+    any:
+      - all:
+          - {signal: speed, agg: max, window_s: 10, min_samples: 4, op: "<", value: 1}
+          - {signal: rpm, agg: min, window_s: 10, min_samples: 4, op: ">=", value: 2400}
+          - {signal: engine_load, agg: min, window_s: 10, min_samples: 4, op: ">=", value: 50}
+      - {dtc: "P050[0-3]|P0720"}
+  threshold_basis: Adapted from Ford's P0500 check (50 % load at 2400 rpm). The 10 s duration is judgement.
+  false_positives:
+    - Wheels held while pulling or stuck
+  references: [FORD-OBDSM404]
+
+- id: RD-PLAUS-004
+  title: Temperature reading jumped impossibly fast
+  category: plausibility
+  severity: medium
+  confidence: 0.8
+  description: A coolant or intake temperature changed faster than it physically can, which points to the sensor circuit.
+  applicability: Any engine.
+  condition:
+    any:
+      - {signal: coolant_temp, agg: range, window_s: 20, min_samples: 3, op: ">=", value: 30}
+      - {signal: intake_temp, agg: range, window_s: 20, min_samples: 3, op: ">=", value: 35}
+      - {dtc: "P011[0-8]"}
+  threshold_basis: Engineering judgement.
+  false_positives:
+    - Sensor unplugged during other work
+  references: [AA1-ECT, FORD-OBDSM404]

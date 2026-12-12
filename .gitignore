@@ -1,0 +1,29 @@
+# Vehicle data never belongs in the repository
+/data/
+*.db
+*.db-wal
+*.db-shm
+*.rdrec
+recordings/
+
+# Secrets and local configuration
+.env
+.env.*
+!.env.example
+.claude/settings.local.json
+
+# Python and Node
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+.ruff_cache/
+node_modules/
+apps/dashboard/dist/
+test-results/
+playwright-report/
+*.tsbuildinfo
+
+# Scratch
+/try.py
+.playwright-mcp/

@@ -1,0 +1,30 @@
+category: plausibility
+title: Sensor readings that cannot be right
+needs_signals: [coolant_temp, intake_temp, throttle, speed]
+safety:
+  - Park on level ground, apply the parking brake, switch the engine off and remove the key.
+cannot_show:
+  - Whether the sensor, its connector or its wiring is at fault.
+hypotheses:
+  - id: wiring
+    title: Loose connector or damaged wiring
+    prior: 0.34
+    supports:
+      - {because: A reading jumped instead of drifting, weight: 0.20, rules: [RD-PLAUS-004]}
+      - {because: Several findings returned in separate sessions, weight: 0.10, recurs: 2}
+    verify:
+      - Engine off, check that the sensor connector is seated, dry and free of corrosion.
+  - id: failed_sensor
+    title: Failed sensor
+    prior: 0.32
+    supports:
+      - {because: The PCM set a circuit code, weight: 0.20, dtc: "P01[12][0-9]|P050[0-3]"}
+    verify:
+      - Have the sensor tested with a multimeter before replacing it.
+  - id: supply
+    title: Shared sensor supply or ground problem
+    prior: 0.14
+    supports:
+      - {because: Voltage was unstable in the same session, weight: 0.25, rules: [RD-ELEC-004]}
+    verify:
+      - Check battery and engine grounds.

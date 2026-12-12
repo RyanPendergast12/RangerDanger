@@ -1,0 +1,245 @@
+- id: RD-MISF-001
+  title: Misfire code present
+  category: misfire
+  severity: high
+  confidence: 0.85
+  description: The PCM detected misfires. P0301-P0306 name a cylinder; P0300 means several or random cylinders.
+  applicability: Any engine. P0305 and P0306 are not valid on the four-cylinder.
+  condition: {dtc: "P030[0-6]|P0316"}
+  threshold_basis: Set by the PCM misfire monitor, typically at 1-2 % misfire for emissions.
+  false_positives:
+    - Very rough roads
+    - Low fuel level
+  references: [FORD-OBDSM404, DTC-LIST]
+
+- id: RD-IDLE-001
+  title: Unstable idle speed
+  category: idle
+  severity: low
+  confidence: 0.6
+  description: Engine speed swings more than expected while stationary and warm.
+  applicability: Any engine.
+  condition:
+    all:
+      - {signal: engine_on_s, op: ">=", value: 45}
+      - {signal: coolant_temp, op: ">=", value: 66}
+      - {signal: speed, agg: max, window_s: 40, min_samples: 10, op: "<", value: 1}
+      - {signal: rpm, agg: std, window_s: 30, min_samples: 10, op: ">=", value: 45}
+      - {signal: rpm, agg: min, window_s: 30, min_samples: 10, op: ">", value: 300}
+      - {signal: rpm, agg: mean, window_s: 30, min_samples: 10, op: "<", value: 1300}
+      - {signal: throttle, agg: range, window_s: 30, min_samples: 10, op: "<", value: 4}
+  threshold_basis: Engineering judgement. Ford's idle control limits are about 100 rpm below and 200 rpm above target.
+  false_positives:
+    - Air conditioning clutch cycling
+    - Steering held at full lock
+  references: [FORD-OBDSM404]
+
+- id: RD-IDLE-002
+  title: Engine stalled
+  category: idle
+  severity: medium
+  confidence: 0.6
+  description: Engine speed fell to zero while the PCM kept answering, so the key was still on.
+  applicability: Any engine.
+  condition:
+    all:
+      - {event: engine_stopped, window_s: 60, count_ge: 1}
+      - {signal: rpm, agg: max, window_s: 5, min_samples: 3, op: "<", value: 1}
+  threshold_basis: Engineering judgement. Assumes the PCM goes silent soon after a normal key-off; confirm on the truck.
+  false_positives:
+    - Key turned back to ON without starting
+    - Manual transmission stalled by the driver
+  references: [FORD-OBDSM404]
+
+- id: RD-IDLE-003
+  title: Idle speed differs from this truck's normal
+  category: idle
+  severity: low
+  confidence: 0.55
+  description: Warm idle speed is well away from earlier sessions without findings.
+  applicability: Any engine. Needs at least three earlier clean sessions.
+  condition:
+    all:
+      - {signal: engine_on_s, op: ">=", value: 60}
+      - signal: rpm
+        agg: mean
+        window_s: 60
+        min_samples: 15
+        where: [{signal: speed, op: "<", value: 1}, {signal: coolant_temp, op: ">", value: 75}, {signal: rpm, op: ">", value: 400}]
+        baseline: {sigma: 4, min_delta: 120, min_sessions: 3}
+  threshold_basis: Ford's fault limits are about 100 rpm under and 200 rpm over target. 120 rpm is judgement between them.
+  false_positives:
+    - Air conditioning on when it was off before
+    - Idle relearn after a battery disconnect
+  references: [FORD-OBDSM404, FORD-OWNER]
+
+- id: RD-LOAD-001
+  title: Idle load higher than this truck's normal
+  category: idle
+  severity: low
+  confidence: 0.4
+  description: The engine works harder and breathes more air at warm idle than it used to.
+  applicability: Any engine. Needs at least three earlier clean sessions.
+  condition:
+    all:
+      - signal: engine_load
+        agg: mean
+        window_s: 60
+        min_samples: 15
+        where: [{signal: speed, op: "<", value: 1}, {signal: coolant_temp, op: ">", value: 75}, {signal: rpm, op: ">", value: 400}]
+        op: ">"
+        baseline: {sigma: 3, min_delta: 8, min_sessions: 3}
+      - signal: maf
+        agg: mean
+        window_s: 60
+        min_samples: 15
+        where: [{signal: speed, op: "<", value: 1}, {signal: coolant_temp, op: ">", value: 75}, {signal: rpm, op: ">", value: 400}]
+        op: ">"
+        baseline: {sigma: 3, min_delta: 1.0, min_sessions: 3}
+  threshold_basis: Engineering judgement. No fixed limit is used because published idle load values conflict.
+  false_positives:
+    - Air conditioning or other accessory load
+  references: [GEARS-MAF]
+
+- id: RD-O2-001
+  title: Upstream oxygen sensor not switching
+  category: oxygen_sensor
+  severity: medium
+  confidence: 0.65
+  description: An upstream sensor stayed on one side of its midpoint for two minutes of warm closed-loop running.
+  applicability: Any engine. Bank 2 is checked only when supported.
+  condition:
+    all:
+      - {signal: engine_on_s, op: ">=", value: 150}
+      - {signal: coolant_temp, op: ">=", value: 75}
+      - any:
+          - {signal: o2_b1s1, agg: max, window_s: 120, min_samples: 20, op: "<", value: 0.45}
+          - {signal: o2_b1s1, agg: min, window_s: 120, min_samples: 20, op: ">", value: 0.45}
+          - {signal: o2_b2s1, agg: max, window_s: 120, min_samples: 20, op: "<", value: 0.45}
+          - {signal: o2_b2s1, agg: min, window_s: 120, min_samples: 20, op: ">", value: 0.45}
+  threshold_basis: Ford flags over 60 s without a switch. 120 s and 20 samples are judgement for slow polling.
+  false_positives:
+    - Open-loop running during long heavy load or fuel cut
+    - Slow polling that happens to sample one side only
+  references: [FORD-OBDSM404, AA1-O2]
+
+- id: RD-O2-002
+  title: Oxygen sensor or heater code present
+  category: oxygen_sensor
+  severity: medium
+  confidence: 0.75
+  description: The PCM reported a fault in an oxygen sensor or its heater circuit.
+  applicability: Any engine.
+  condition: {dtc: "P01[345][0-9A-F]|P1127|P115[1-8]|P113[0-9]"}
+  threshold_basis: Set by the PCM.
+  false_positives:
+    - A lean or rich mixture fault that the sensor is reporting correctly
+    - Exhaust leak near the sensor
+  references: [FORD-OBDSM404, DTC-LIST]
+
+- id: RD-EMIS-001
+  title: Downstream sensor unusually active
+  category: emissions
+  severity: low
+  confidence: 0.35
+  description: The sensor after the catalyst swings almost as much as the one before it. One possible reason is a worn catalyst.
+  applicability: Any engine. A rough indicator only; Ford's own monitor is far better.
+  condition:
+    all:
+      - {signal: engine_on_s, op: ">=", value: 330}
+      - any:
+          - all:
+              - {signal: o2_b1s1, agg: std, window_s: 300, min_samples: 25, where: [{signal: speed, op: ">=", value: 40}], op: ">=", value: 0.15}
+              - {signal: o2_b1s2, agg: std, window_s: 300, min_samples: 25, where: [{signal: speed, op: ">=", value: 40}], op: ">=", value: 0.2}
+          - all:
+              - {signal: o2_b2s1, agg: std, window_s: 300, min_samples: 25, where: [{signal: speed, op: ">=", value: 40}], op: ">=", value: 0.15}
+              - {signal: o2_b2s2, agg: std, window_s: 300, min_samples: 25, where: [{signal: speed, op: ">=", value: 40}], op: ">=", value: 0.2}
+  threshold_basis: The 330 s entry time follows Ford's catalyst monitor. The deviation limits are judgement.
+  false_positives:
+    - Exhaust leak between the sensors
+    - Repeated fuel cut and heavy acceleration in the same window
+  references: [FORD-OBDSM404, AA1-CAT]
+
+- id: RD-EMIS-002
+  title: Readiness monitors incomplete
+  category: emissions
+  severity: info
+  confidence: 0.8
+  description: Several emissions monitors have not finished. This normally follows a battery disconnect, a flat battery or a code clear.
+  applicability: Any engine.
+  condition:
+    any:
+      - {monitors_incomplete_ge: 3}
+      - {dtc: P1000}
+  threshold_basis: Ford states that battery disconnection or code clearing resets readiness. The count of three is judgement.
+  false_positives:
+    - Normal for several days of mixed driving after battery work
+  references: [FORD-OBDSM404, FORD-OWNER]
+
+- id: RD-EMIS-003
+  title: Emissions system code present
+  category: emissions
+  severity: medium
+  confidence: 0.75
+  description: The PCM reported a catalyst, EVAP or EGR fault.
+  applicability: Any engine.
+  condition: {dtc: "P04[0-9][0-9]|P14[0-9][0-9]"}
+  threshold_basis: Set by the PCM.
+  false_positives:
+    - A loose fuel cap for EVAP leak codes
+    - A mixture or misfire fault that upset the catalyst monitor
+  references: [FORD-OBDSM404, DTC-LIST, AA1-CAT]
+
+- id: RD-TRANS-001
+  title: Transmission code present
+  category: transmission
+  severity: high
+  confidence: 0.7
+  description: The PCM reported a transmission sensor, solenoid, ratio or converter clutch fault.
+  applicability: Automatic transmissions, except speed and range sensor codes which can apply more widely.
+  condition: {dtc: "P07(0[5-8]|1[5-9]|2[0-9]|3[0-9]|4[0-9]|5[0-9]|6[0-9]|70)|P17(1[4-7]|4[0-7])"}
+  threshold_basis: Set by the PCM. Severity is engineering judgement.
+  false_positives:
+    - Low system voltage setting several solenoid codes together
+  references: [FORD-OBDSM404, AA1-P17, DTC-LIST]
+
+- id: RD-TRANS-002
+  title: Transmission general or temperature code
+  category: transmission
+  severity: medium
+  confidence: 0.6
+  description: A general transmission request or a fluid temperature sensor code is present.
+  applicability: Automatic transmissions.
+  condition: {dtc: "P070[0-4]|P071[0-4]|P171[38]"}
+  threshold_basis: Set by the PCM.
+  false_positives:
+    - P0700 only says that another transmission code exists
+  references: [FORD-OBDSM404, AA1-P17]
+
+- id: RD-DTC-001
+  title: New trouble code
+  category: codes
+  severity: medium
+  confidence: 0.8
+  description: A code appeared that was not present in the previous session.
+  applicability: Any engine.
+  condition: {dtc: "(?!P1000)[PCBU][0-9A-F]{4}", new: true}
+  cooldown_s: 600
+  threshold_basis: A direct comparison of code lists.
+  false_positives:
+    - The first session of a truck that already had old codes
+  references: [FORD-OBDSM404]
+
+- id: RD-DTC-002
+  title: Trouble code keeps coming back
+  category: codes
+  severity: high
+  confidence: 0.75
+  description: The same code has been present in at least three sessions.
+  applicability: Any engine. Needs session history.
+  condition: {dtc: "(?!P1000)[PCBU][0-9A-F]{4}", sessions_ge: 3}
+  cooldown_s: 900
+  threshold_basis: Engineering judgement.
+  false_positives:
+    - Several short sessions on the same day
+  references: [CARB-OBD2]

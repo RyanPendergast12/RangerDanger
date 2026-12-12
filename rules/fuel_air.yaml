@@ -1,0 +1,137 @@
+# trim_total_N is short trim + long trim for bank N, in percent.
+- id: RD-FUEL-001
+  title: Running lean
+  category: fuel_air
+  severity: medium
+  confidence: 0.7
+  description: The PCM is adding much more fuel than its base calculation on at least one bank.
+  applicability: Any engine in warm closed loop. The four-cylinder has bank 1 only.
+  condition:
+    all:
+      - {signal: coolant_temp, op: ">=", value: 75}
+      - {signal: engine_on_s, op: ">=", value: 60}
+      - any:
+          - {signal: trim_total_1, agg: mean, window_s: 60, min_samples: 8, op: ">=", value: 12}
+          - {signal: trim_total_2, agg: mean, window_s: 60, min_samples: 8, op: ">=", value: 12}
+  threshold_basis: Trade sources treat +/-10 % as normal. 12 % adds margin against noise.
+  false_positives:
+    - First sessions after a battery disconnect, while trims relearn
+    - Fuel blend change after refuelling
+  references: [FORD-OBDSM404, AA1-TRIM, MOTOR-TRIM]
+
+- id: RD-FUEL-002
+  title: Lean at idle, normal at cruise
+  category: fuel_air
+  severity: medium
+  confidence: 0.75
+  description: Correction is high at idle and fades with airflow. This is the classic pattern of unmetered air.
+  applicability: Any engine. Needs both idling and cruising in one session.
+  condition:
+    any:
+      - all:
+          - {signal: trim_total_1, agg: mean, window_s: 900, min_samples: 10, where: [{signal: speed, op: "<", value: 1}, {signal: coolant_temp, op: ">", value: 75}, {signal: rpm, op: ">", value: 400}], op: ">=", value: 10}
+          - {signal: trim_total_1, agg: mean, window_s: 900, min_samples: 15, where: [{signal: speed, op: ">=", value: 60}], op: "<=", value: 6}
+      - all:
+          - {signal: trim_total_2, agg: mean, window_s: 900, min_samples: 10, where: [{signal: speed, op: "<", value: 1}, {signal: coolant_temp, op: ">", value: 75}, {signal: rpm, op: ">", value: 400}], op: ">=", value: 10}
+          - {signal: trim_total_2, agg: mean, window_s: 900, min_samples: 15, where: [{signal: speed, op: ">=", value: 60}], op: "<=", value: 6}
+  threshold_basis: The +10 % idle figure and the pattern are sourced. The +6 % cruise ceiling is judgement.
+  false_positives:
+    - Purge valve flow at idle
+    - Exhaust leak ahead of the upstream sensor
+  references: [AA1-TRIM, MOTOR-TRIM, VSP-TRIM]
+
+- id: RD-FUEL-003
+  title: Lean under load
+  category: fuel_air
+  severity: high
+  confidence: 0.6
+  description: Correction is small at idle and grows with airflow. This fits weak fuel delivery or an airflow sensor reading low.
+  applicability: Any engine. Needs both idling and higher-speed driving in one session.
+  condition:
+    any:
+      - all:
+          - {signal: trim_total_1, agg: mean, window_s: 900, min_samples: 15, where: [{signal: speed, op: ">=", value: 60}, {signal: maf, op: ">=", value: 18}], op: ">=", value: 12}
+          - {signal: trim_total_1, agg: mean, window_s: 900, min_samples: 10, where: [{signal: speed, op: "<", value: 1}, {signal: coolant_temp, op: ">", value: 75}, {signal: rpm, op: ">", value: 400}], op: "<=", value: 8}
+      - all:
+          - {signal: trim_total_2, agg: mean, window_s: 900, min_samples: 15, where: [{signal: speed, op: ">=", value: 60}, {signal: maf, op: ">=", value: 18}], op: ">=", value: 12}
+          - {signal: trim_total_2, agg: mean, window_s: 900, min_samples: 10, where: [{signal: speed, op: "<", value: 1}, {signal: coolant_temp, op: ">", value: 75}, {signal: rpm, op: ">", value: 400}], op: "<=", value: 8}
+  threshold_basis: The pattern is sourced. The numbers are engineering judgement.
+  false_positives:
+    - Low fuel level on a long climb
+  references: [MOTOR-TRIM, AA1-TRIM, AA1-MAF]
+
+- id: RD-FUEL-004
+  title: Running rich
+  category: fuel_air
+  severity: medium
+  confidence: 0.65
+  description: The PCM is removing much more fuel than normal on at least one bank.
+  applicability: Any engine in warm closed loop.
+  condition:
+    all:
+      - {signal: coolant_temp, op: ">=", value: 75}
+      - {signal: engine_on_s, op: ">=", value: 60}
+      - any:
+          - {signal: trim_total_1, agg: mean, window_s: 60, min_samples: 8, op: "<=", value: -12}
+          - {signal: trim_total_2, agg: mean, window_s: 60, min_samples: 8, op: "<=", value: -12}
+  threshold_basis: Trade sources treat +/-10 % as normal. 12 % adds margin against noise.
+  false_positives:
+    - Purge of a saturated charcoal canister after refuelling
+    - Fuel-diluted oil after many short cold trips
+  references: [FORD-OBDSM404, AA1-TRIM, VSP-TRIM]
+
+- id: RD-FUEL-005
+  title: Fuel trim differs between banks
+  category: fuel_air
+  severity: low
+  confidence: 0.6
+  description: One bank needs much more correction than the other, so the cause is probably specific to that bank.
+  applicability: V6 engines only. Skipped automatically when bank 2 trims are not supported.
+  condition:
+    all:
+      - {signal: coolant_temp, op: ">=", value: 75}
+      - any:
+          - {signal: trim_total_1, agg: mean, window_s: 120, min_samples: 12, op: ">=", than: {signal: trim_total_2, plus: 10}}
+          - {signal: trim_total_1, agg: mean, window_s: 120, min_samples: 12, op: "<=", than: {signal: trim_total_2, plus: -10}}
+  for_s: 90
+  threshold_basis: A trade magazine case calls about 10 points between banks too much. Durations are judgement.
+  false_positives:
+    - Exhaust leak near one upstream sensor
+  references: [MOTOR-TRIM, FORD-OBDSM404]
+
+- id: RD-AIR-001
+  title: Idle airflow outside the expected range
+  category: fuel_air
+  severity: low
+  confidence: 0.4
+  description: Measured airflow at warm idle is too low or too high for any engine this truck could have.
+  applicability: Any engine. Limits are wide because displacement is unconfirmed.
+  condition:
+    any:
+      - {signal: maf, agg: mean, window_s: 60, min_samples: 10, where: [{signal: speed, op: "<", value: 1}, {signal: rpm, op: ">", value: 550}, {signal: rpm, op: "<", value: 950}, {signal: coolant_temp, op: ">", value: 75}], op: "<", value: 1.4}
+      - {signal: maf, agg: mean, window_s: 60, min_samples: 10, where: [{signal: speed, op: "<", value: 1}, {signal: rpm, op: ">", value: 550}, {signal: rpm, op: "<", value: 950}, {signal: coolant_temp, op: ">", value: 75}], op: ">", value: 8.0}
+  for_s: 20
+  suppressed_by: [RD-AIR-002]
+  threshold_basis: The rule of thumb is 1 g/s per litre, and it can be far off. The wide limits are judgement.
+  false_positives:
+    - Air conditioning or power steering load at idle
+  references: [AA1-MAF, GEARS-MAF]
+
+- id: RD-AIR-002
+  title: Airflow reading lost with the engine running
+  category: fuel_air
+  severity: high
+  confidence: 0.85
+  description: The engine is turning but the airflow sensor reports almost nothing, which is not physically plausible.
+  applicability: Any engine with a MAF sensor.
+  condition:
+    any:
+      - all:
+          - {signal: engine_on_s, op: ">=", value: 10}
+          - {signal: rpm, op: ">", value: 500}
+          - {signal: maf, agg: max, window_s: 6, min_samples: 3, op: "<", value: 0.3}
+      - {dtc: "P010[0-4]"}
+  threshold_basis: Near-zero airflow cannot sustain running. The 0.3 g/s limit is judgement.
+  false_positives:
+    - Sensor unplugged during other work
+  references: [AA1-MAF, FORD-OBDSM404]

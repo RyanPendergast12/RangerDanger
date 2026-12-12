@@ -1,0 +1,146 @@
+# Voltage is the adapter's reading at OBD pin 16, about one sample per second.
+# It is not battery terminal voltage and it cannot show the cranking minimum.
+- id: RD-ELEC-001
+  title: Charging voltage low while running
+  category: electrical
+  severity: medium
+  confidence: 0.7
+  description: System voltage stays below the usual charging range after the engine has been running for a while.
+  applicability: Any engine. Needs the adapter voltage reading.
+  condition:
+    all:
+      - {signal: engine_on_s, op: ">=", value: 60}
+      - {signal: rpm, op: ">", value: 600}
+      - {signal: adapter_voltage, agg: mean, window_s: 60, min_samples: 8, op: "<", value: 13.0}
+  suppressed_by: [RD-ELEC-007]
+  threshold_basis: Sources give 13.5-14.5 V running. 13.0 V is judgement that allows for adapter error and wiring drop.
+  false_positives:
+    - Adapter voltage reading not calibrated (about 2 % error is typical)
+    - Heavy electrical load at idle, such as blower, lights and rear accessories together
+  references: [AA1-CHARGING, RANGERSTATION-CHARGING, ELM327-DS]
+
+- id: RD-ELEC-002
+  title: System voltage too high
+  category: electrical
+  severity: high
+  confidence: 0.75
+  description: Voltage is above the normal regulated range while running.
+  applicability: Any engine.
+  condition:
+    all:
+      - {signal: rpm, op: ">", value: 600}
+      - {signal: adapter_voltage, agg: mean, window_s: 30, min_samples: 5, op: ">", value: 15.2}
+  threshold_basis: Sources give about 14.5 V as the usual upper limit. 15.2 V is judgement covering adapter error and cold weather.
+  false_positives:
+    - Adapter voltage reading not calibrated
+    - Very cold weather, when regulators aim higher
+    - A battery charger or jump pack connected
+  references: [AA1-CHARGING, RANGERSTATION-CHARGING, ELM327-DS]
+
+- id: RD-ELEC-003
+  title: Low resting voltage before start
+  category: electrical
+  severity: medium
+  confidence: 0.5
+  description: Voltage is low with the key on and the engine not yet running.
+  applicability: Any engine. Only meaningful when the truck has been parked for several hours.
+  condition:
+    all:
+      - {signal: rpm, agg: max, window_s: 4, min_samples: 2, op: "<", value: 50}
+      - {signal: adapter_voltage, agg: max, window_s: 4, min_samples: 2, op: "<", value: 12.0}
+  threshold_basis: About 12.2 V is a 40-50 % charged battery at rest. 12.0 V is judgement allowing for key-on load.
+  false_positives:
+    - Headlamps, blower or other loads switched on with the key
+    - Engine recently stalled or stopped
+    - Adapter voltage reading not calibrated
+  references: [AA1-CHARGING, ELM327-DS]
+
+- id: RD-ELEC-004
+  title: Sudden voltage dip while running
+  category: electrical
+  severity: high
+  confidence: 0.6
+  description: Voltage dropped briefly far below charging level with the engine running.
+  applicability: Any engine.
+  condition:
+    all:
+      - {signal: engine_on_s, op: ">=", value: 15}
+      - {signal: adapter_voltage, op: "<", value: 11.0}
+      - {signal: adapter_voltage, agg: max, window_s: 30, min_samples: 4, op: ">", value: 12.8}
+  cooldown_s: 10
+  clear_s: 5
+  threshold_basis: Ford suspends OBD monitors below 11.0 V. The comparison with recent normal voltage is judgement.
+  false_positives:
+    - Adapter loose in the OBD port
+    - The engine was switched off and restarted between samples
+  references: [FORD-OBDSM404, ELM327-DS]
+
+- id: RD-ELEC-005
+  title: Voltage dips keep coming back
+  category: electrical
+  severity: high
+  confidence: 0.75
+  description: Sudden voltage dips were recorded in at least two separate sessions.
+  applicability: Any engine. Needs session history.
+  condition:
+    recurrence: {rule: RD-ELEC-004, sessions_ge: 2, last_sessions: 10}
+  cooldown_s: 900
+  threshold_basis: Recurrence count is engineering judgement.
+  false_positives:
+    - The same loose adapter or extension cable used each time
+  references: [FORD-OBDSM404]
+
+- id: RD-ELEC-006
+  title: Battery voltage trouble code
+  category: electrical
+  severity: high
+  confidence: 0.8
+  description: The PCM itself reported system voltage outside its limits.
+  applicability: Any engine.
+  condition: {dtc: "P056[0-3]"}
+  threshold_basis: Set by the PCM, not by RangerDanger.
+  false_positives:
+    - An old code left from a past flat battery or jump start
+  references: [DTC-LIST]
+
+- id: RD-ELEC-007
+  title: Battery not being charged
+  category: electrical
+  severity: high
+  confidence: 0.75
+  description: Voltage with the engine running is at or below battery resting level, so the alternator is probably not supplying it.
+  applicability: Any engine.
+  condition:
+    all:
+      - {signal: engine_on_s, op: ">=", value: 60}
+      - {signal: rpm, op: ">", value: 600}
+      - {signal: adapter_voltage, agg: mean, window_s: 30, min_samples: 5, op: "<", value: 12.5}
+  threshold_basis: A full battery rests near 12.6 V. 12.5 V while running is judgement.
+  false_positives:
+    - Adapter voltage reading not calibrated
+    - High resistance in the OBD port power feed
+  references: [AA1-CHARGING, RANGERSTATION-CHARGING]
+
+- id: RD-ELEC-008
+  title: Idle voltage below this truck's normal
+  category: electrical
+  severity: low
+  confidence: 0.5
+  description: Warm-idle voltage is clearly lower than in earlier sessions without findings.
+  applicability: Any engine. Needs at least three earlier clean sessions.
+  condition:
+    all:
+      - signal: adapter_voltage
+        agg: mean
+        window_s: 60
+        min_samples: 8
+        where: [{signal: speed, op: "<", value: 1}, {signal: rpm, op: ">", value: 400}, {signal: coolant_temp, op: ">", value: 75}]
+        op: "<"
+        baseline: {sigma: 3, min_delta: 0.4, min_sessions: 3}
+      - {signal: engine_on_s, op: ">=", value: 60}
+  suppressed_by: [RD-ELEC-007, RD-ELEC-001]
+  threshold_basis: Deviation limits are engineering judgement.
+  false_positives:
+    - More accessories switched on than usual
+    - A different adapter with a different voltage error
+  references: [AA1-CHARGING, ELM327-DS]

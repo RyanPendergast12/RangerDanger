@@ -1,0 +1,64 @@
+category: fuel_air
+title: Fuel mixture and airflow
+needs_signals: [stft1, ltft1, stft2, ltft2, maf]
+safety:
+  - Park on level ground, apply the parking brake, switch the engine off and remove the key.
+  - Petrol vapour ignites easily. Do not search for leaks with a flame or spray flammable liquids on a hot engine.
+cannot_show:
+  - Fuel pressure. A gauge test by a technician is needed.
+  - Where a vacuum leak is. A smoke test finds it quickly.
+hypotheses:
+  - id: vacuum_leak
+    title: Unmetered air (vacuum or intake gasket leak)
+    prior: 0.28
+    supports:
+      - {because: Correction was high at idle and normal at cruise, weight: 0.40, rules: [RD-FUEL-002]}
+      - {because: A lean code was set, weight: 0.05, dtc: "P017[14]"}
+    contradicts:
+      - {because: Correction grew with load instead, weight: 0.22, rules: [RD-FUEL-003]}
+      - {because: The engine ran rich, weight: 0.25, rules: [RD-FUEL-004]}
+    verify:
+      - Engine off and cool, look for cracked, loose or disconnected vacuum hoses and a loose intake duct.
+      - Ask a shop for a smoke test of the intake.
+  - id: fuel_delivery
+    title: Weak fuel delivery (filter, pump or pressure)
+    prior: 0.20
+    supports:
+      - {because: Correction grew with airflow, weight: 0.40, rules: [RD-FUEL-003]}
+    contradicts:
+      - {because: Correction returned to normal at cruise, weight: 0.15, rules: [RD-FUEL-002]}
+      - {because: The engine ran rich, weight: 0.18, rules: [RD-FUEL-004]}
+    verify:
+      - Check when the fuel filter was last changed.
+      - Have a technician measure fuel pressure at idle and under load.
+  - id: maf_sensor
+    title: Dirty or failing airflow sensor
+    prior: 0.20
+    supports:
+      - {because: Airflow read almost zero with the engine running, weight: 0.50, rules: [RD-AIR-002]}
+      - {because: Idle airflow was outside the expected range, weight: 0.15, rules: [RD-AIR-001]}
+      - {because: Correction grew with airflow, weight: 0.15, rules: [RD-FUEL-003]}
+    contradicts:
+      - {because: Only one bank was affected, weight: 0.10, rules: [RD-FUEL-005]}
+    verify:
+      - Engine off, check that the airflow sensor connector is fully seated and the air filter is clean.
+      - If dirty, the sensor can be cleaned with cleaner made for airflow sensors.
+  - id: bank_specific
+    title: Fault limited to one bank (injector, gasket, exhaust leak or sensor)
+    prior: 0.12
+    supports:
+      - {because: One bank needed much more correction than the other, weight: 0.45, rules: [RD-FUEL-005]}
+    verify:
+      - From cold start, listen for a ticking exhaust leak near the manifold on the affected side.
+      - Have a technician compare injector balance between banks.
+  - id: rich_cause
+    title: Excess fuel (pressure, leaking injector or purge valve)
+    prior: 0.10
+    supports:
+      - {because: The PCM was removing fuel, weight: 0.50, rules: [RD-FUEL-004]}
+      - {because: A rich code was set, weight: 0.10, dtc: "P017[25]"}
+    contradicts:
+      - {because: The engine ran lean, weight: 0.08, rules: [RD-FUEL-001]}
+    verify:
+      - Check the oil level and whether the dipstick smells of petrol.
+      - Have a technician check fuel pressure and the purge valve.

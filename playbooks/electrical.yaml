@@ -1,0 +1,59 @@
+category: electrical
+title: Electrical supply and charging
+needs_signals: [adapter_voltage, module_voltage]
+safety:
+  - Park on level ground, apply the parking brake, switch the engine off and remove the key.
+  - Batteries give off explosive gas. Keep sparks and flames away, wear eye protection, and remove the negative cable first and refit it last.
+cannot_show:
+  - The true cranking minimum. The adapter samples about once per second, and a cranking dip lasts a fraction of that. A fast voltage logger on the battery is needed.
+  - Voltage at the battery posts. The reading is taken at the OBD port, so drops in cables and connections are included.
+  - Whether a terminal is corroded. Only a visual check and a voltage-drop test can establish that.
+hypotheses:
+  - id: poor_connection
+    title: Poor battery, ground or power cable connection
+    prior: 0.30
+    supports:
+      - {because: Voltage fell suddenly and then recovered, weight: 0.25, rules: [RD-ELEC-004]}
+      - {because: The same dips return in separate sessions, weight: 0.15, recurs: 2}
+      - {because: The adapter lost power or the link recovered after dropping, weight: 0.15, rules: [RD-COMM-002]}
+      - {because: Readiness was reset as if the battery had been disconnected, weight: 0.10, rules: [RD-EMIS-002]}
+    contradicts:
+      - {because: Voltage stayed low steadily instead of dipping, weight: 0.15, rules: [RD-ELEC-007, RD-ELEC-001]}
+    verify:
+      - Look at both battery terminals for white or green corrosion, and check that neither clamp can be turned by hand.
+      - Follow the negative cable to the body and engine and check that each ground is clean and tight.
+      - Ask a shop for a voltage-drop test of both battery cables while cranking.
+  - id: weak_battery
+    title: Weak or discharged battery
+    prior: 0.25
+    supports:
+      - {because: Voltage was low before the engine started, weight: 0.30, rules: [RD-ELEC-003]}
+      - {because: The PCM stored a system voltage code, weight: 0.10, dtc: "P056[0-3]"}
+    contradicts:
+      - {because: Voltage before starting was not low, weight: 0.10, stat: {signal: adapter_voltage, stat: mean, op: ">", value: 13.4}}
+    verify:
+      - Measure the battery with a multimeter after the truck has rested for several hours.
+      - Have the battery load-tested. Many parts stores do this free of charge.
+  - id: charging_fault
+    title: Alternator, belt or charging circuit fault
+    prior: 0.20
+    supports:
+      - {because: Voltage while running was at or below resting level, weight: 0.40, rules: [RD-ELEC-007]}
+      - {because: Charging voltage was low, weight: 0.25, rules: [RD-ELEC-001]}
+      - {because: Charging voltage was too high, weight: 0.40, rules: [RD-ELEC-002]}
+    contradicts:
+      - {because: Average voltage was in the normal charging range, weight: 0.15, stat: {signal: adapter_voltage, stat: mean, op: ">", value: 13.4}}
+    verify:
+      - With the engine off, check the drive belt for wear and tension.
+      - Check whether the battery warning lamp lights with the key on and goes out after starting.
+      - Measure voltage at the battery with a multimeter at idle. Ford gives 13-15 V with the engine running.
+  - id: adapter_contact
+    title: Loose OBD adapter or inaccurate adapter reading
+    prior: 0.15
+    supports:
+      - {because: The link dropped and recovered, weight: 0.15, rules: [RD-COMM-002, RD-COMM-001]}
+    contradicts:
+      - {because: The PCM itself stored a voltage code, weight: 0.10, dtc: "P056[0-3]"}
+    verify:
+      - Reseat the adapter and repeat the recording without an extension cable.
+      - Compare the adapter voltage with a multimeter at the battery while the truck is parked.
