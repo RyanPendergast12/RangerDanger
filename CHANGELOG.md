@@ -14,11 +14,8 @@ Tested with the simulator only. Nothing has been tested on a real truck.
 - Simulator with 29 synthetic scenarios
 - 42 detection rules with sources, and investigations with ranked hypotheses
 - Local API, reports, exports, maintenance log, retention and backup
+- Dashboard with 21 screens for desktop and phone
 - MCP server with 35 tools, and an optional AI assistant that is off by default
 - PowerShell scripts for setup, checks, demo, live use, backup and restore
 - Continuous integration, dependency audits and a secret scan
 - Vehicle, hardware and protocol research for the 2004 Ford Ranger
-
-### In progress
-
-- Dashboard

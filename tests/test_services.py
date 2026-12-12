@@ -45,6 +45,7 @@ def test_simulator_to_report_workflow(api):
         while "session_end" not in kinds:
             kinds.add(ws.receive_json()["type"])
         assert {"telemetry", "session_end"} <= kinds
+    assert api.get("/api/status").json()["running"] is False  # free again as soon as session_end arrives
     finish(api)
     det = api.get("/api/detections", params={"session": sid}).json()
     assert det[0]["rule_id"] == "RD-ELEC-007"
@@ -59,6 +60,8 @@ def test_simulator_to_report_workflow(api):
         r = api.get("/api/report", params={"vehicle_id": "sim-ranger", "investigation": iid, "fmt": fmt})
         assert r.status_code == 200 and "SYNTHETIC" in r.text.upper()
     assert api.post(f"/api/investigations/{iid}/status", json={"status": "resolved"}).status_code == 422
+    some = next(iter(known))
+    assert api.get(f"/api/evidence/{some}").json()["id"] == some
     done = api.post(f"/api/investigations/{iid}/status", json={
         "status": "resolved", "confirmed_cause": "Worn alternator", "repair": "Replaced alternator"}).json()
     assert done["resolution"]["confirmed_cause"] == "Worn alternator"
@@ -111,6 +114,10 @@ def test_retention_removes_old_sessions(seeded, tmp_path):
 
 def test_ghost_hunter_and_repair_comparison(seeded):
     with TestClient(create_app(seeded), base_url=URL) as c:
+        for i in c.get("/api/investigations").json():  # every cited id is listed with its investigation
+            d = c.get(f"/api/investigations/{i['id']}").json()
+            cited = {e for h in d["hypotheses"] for x in h["supporting"] + h["contradicting"] for e in x["evidence"]}
+            assert cited <= {e["id"] for e in d["evidence"]}
         g = c.get("/api/vehicles/sim-ranger/ghosts").json()
         dips = next(x for x in g["ghosts"] if x["rule"] == "RD-ELEC-004")
         assert dips["intermittent"] and len(dips["hits"]) == 3

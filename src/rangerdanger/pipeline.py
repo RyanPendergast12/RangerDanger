@@ -101,6 +101,7 @@ class Session:
         self.store, self.vehicle_id, self.rules = store, vehicle_id, rules
         self.publish = publish or (lambda m: None)
         self.synthetic = synthetic
+        self.closed = False
         self.n = store.insert("sessions", vehicle_id=vehicle_id, started_at=started_at or now_iso(),
                               status="running", source=source, synthetic=int(synthetic), scenario=scenario, seed=seed)
         self.id = public_id("sessions", self.n)
@@ -194,6 +195,7 @@ class Session:
             summary["rules_skipped"] = self.engine.skipped
         self.store.update("sessions", self.n, status="finished", ended_at=ended_at or now_iso(), summary=summary)
         self.investigator.on_session_end(self.n)
+        self.closed = True  # before the message, so a listener may start the next session at once
         self.publish({"type": "session_end", "session": self.id, "reason": reason})
         return summary
 
@@ -216,7 +218,7 @@ class Runner:
 
     @property
     def running(self) -> bool:
-        return bool(self._thread and self._thread.is_alive())
+        return bool(self._thread and self._thread.is_alive() and not self.session.closed)
 
     def simulate(self, scenario_id: str, seed: int = 1, speed: float = 0, duration: float | None = None,
                  started_at: str | None = None, background: bool = False) -> Session:

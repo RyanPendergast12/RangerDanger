@@ -246,6 +246,11 @@ class Queries:
         inv["synthetic"] = self.vehicle(inv["vehicle_id"])["synthetic"]
         inv["evidence"] = [present("evidence", e) for e in self.s.rows(
             "SELECT * FROM evidence WHERE investigation=? ORDER BY n", n)]
+        # Hypotheses may cite findings that belong to another investigation. Include those rows too.
+        cited = {e for h in inv.get("hypotheses", []) for c in h["supporting"] + h["contradicting"] for e in c["evidence"]}
+        for eid in sorted(cited - {e["id"] for e in inv["evidence"]}):
+            if row := self.s.one("SELECT * FROM evidence WHERE n=?", parse_id("evidence", eid)):
+                inv["evidence"].append(present("evidence", row))
         raw = self.s.rows("SELECT d.*, s.started_at session_started FROM detections d JOIN sessions s ON s.n=d.session "
                           "WHERE d.investigation=? ORDER BY d.n", n)
         dets = inv["detections"] = [present("detections", d) for d in raw]
@@ -263,6 +268,9 @@ class Queries:
             "SELECT COUNT(*) n FROM sessions WHERE vehicle_id=? AND status='finished' AND started_at>?",
             inv["vehicle_id"], newest)["n"]
         return inv
+
+    def evidence(self, ident: str) -> dict:
+        return self._get("evidence", ident)
 
     def rules(self) -> list[dict]:
         return [r.model_dump(exclude_none=True) for r in load_rules(config.RULES_DIR)]

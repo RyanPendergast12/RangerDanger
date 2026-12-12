@@ -340,6 +340,10 @@ def create_app(store: Store | None = None) -> FastAPI:
         store.update("detections", parse_id("detections", did), status=status)
         return q.detection(did)
 
+    @app.get("/api/evidence/{eid}")
+    def evidence(eid: str):
+        return q.evidence(eid)
+
     @app.get("/api/rule-sources")
     def rule_sources():
         return load_sources(config.RULES_DIR)
