@@ -469,9 +469,7 @@ def create_app(store: Store | None = None) -> FastAPI:
     if (dist / "index.html").exists():
         app.mount("/assets", StaticFiles(directory=dist / "assets"), name="assets")
 
-        @app.get("/{path:path}", include_in_schema=False)
-        def spa(path: str):
-            if path.startswith("api/"):
-                raise HTTPException(404, "no such endpoint")
+        @app.get("/", include_in_schema=False)  # the dashboard uses hash routes, so no other path is needed
+        def index():
             return FileResponse(dist / "index.html")
     return app
