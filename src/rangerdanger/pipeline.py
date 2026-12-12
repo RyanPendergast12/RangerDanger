@@ -1,6 +1,7 @@
 """Session pipeline: collector output -> database -> detection -> investigation -> live subscribers."""
 from __future__ import annotations
 
+import itertools
 import statistics
 import threading
 from collections import deque
@@ -80,7 +81,7 @@ def summarize(store: Store, session: int) -> dict:
     start = store.one("SELECT MIN(value) v FROM samples WHERE session=? AND signal='adapter_voltage' AND t<30", session)
     speed = store.rows("SELECT t, value FROM samples WHERE session=? AND signal='speed' ORDER BY t", session)
     km = sum((a["value"] + b["value"]) / 2 * (b["t"] - a["t"]) / 3600
-             for a, b in zip(speed, speed[1:], strict=False) if b["t"] - a["t"] < 10)
+             for a, b in itertools.pairwise(speed) if b["t"] - a["t"] < 10)
     dets = store.rows("SELECT rule_id FROM detections WHERE session=?", session)
     last = store.one("SELECT MAX(t) t FROM samples WHERE session=?", session)
     frames = store.one("SELECT COUNT(*) n FROM frames WHERE session=? AND request NOT LIKE 'AT%'", session)
@@ -283,7 +284,7 @@ class Runner:
         """Two weeks of synthetic history with an intermittent electrical fault and a repair."""
         plan = [(14, "healthy_idle"), (13, "normal_drive"), (12, "warm_start"), (11, "healthy_idle"),
                 (9, "intermittent_electrical"), (8, "normal_drive"), (6, "intermittent_electrical"),
-                (5, "low_battery"), (4, "intermittent_electrical"), (2, "healthy_idle"), (1, "normal_drive")]
+                (5, "low_battery"), (4, "intermittent_electrical"), (2, "healthy_idle"), (1, "normal_drive"), (.5, "warm_start")]
         ids = []
         for i, (days, scenario) in enumerate(plan):
             at = (datetime.now(UTC) - timedelta(days=days)).isoformat(timespec="milliseconds")

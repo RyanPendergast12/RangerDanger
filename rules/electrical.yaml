@@ -12,6 +12,8 @@
       - {signal: engine_on_s, op: ">=", value: 60}
       - {signal: rpm, op: ">", value: 600}
       - {signal: adapter_voltage, agg: mean, window_s: 60, min_samples: 8, op: "<", value: 13.0}
+      # A healthy reading inside the window means brief dips, which RD-ELEC-004 covers.
+      - {signal: adapter_voltage, agg: max, window_s: 60, min_samples: 8, op: "<", value: 13.4}
   suppressed_by: [RD-ELEC-007]
   threshold_basis: Sources give 13.5-14.5 V running. 13.0 V is judgement that allows for adapter error and wiring drop.
   false_positives:
@@ -115,6 +117,7 @@
       - {signal: engine_on_s, op: ">=", value: 60}
       - {signal: rpm, op: ">", value: 600}
       - {signal: adapter_voltage, agg: mean, window_s: 30, min_samples: 5, op: "<", value: 12.5}
+      - {signal: adapter_voltage, agg: max, window_s: 30, min_samples: 5, op: "<", value: 12.8}
   threshold_basis: A full battery rests near 12.6 V. 12.5 V while running is judgement.
   false_positives:
     - Adapter voltage reading not calibrated
@@ -137,6 +140,7 @@
         where: [{signal: speed, op: "<", value: 1}, {signal: rpm, op: ">", value: 400}, {signal: coolant_temp, op: ">", value: 75}]
         op: "<"
         baseline: {sigma: 3, min_delta: 0.4, min_sessions: 3}
+      - {signal: adapter_voltage, agg: min, window_s: 60, min_samples: 8, op: ">=", value: 11.5}
       - {signal: engine_on_s, op: ">=", value: 60}
   suppressed_by: [RD-ELEC-007, RD-ELEC-001]
   threshold_basis: Deviation limits are engineering judgement.

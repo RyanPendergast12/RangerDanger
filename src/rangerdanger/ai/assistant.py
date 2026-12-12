@@ -35,7 +35,7 @@ UNSAFE = re.compile(
     r"\b(clear|erase|reset)\b.{0,25}\b(codes?|dtcs?|monitors?)\b|\b(bypass|defeat|disable|delete|remove|jump)\b.{0,40}"
     r"\b(air\s?bags?|srs|abs|catalytic|catalyst|converter|egr|immobili[sz]er|pats|interlock|fuse|evap|o2 sensor)\b|"
     r"\bwhile driving\b|\b(re)?flash(ing)?\b.{0,20}\b(pcm|ecu|module)\b|\bopen\b.{0,20}\bradiator cap\b.{0,20}\bhot\b",
-    re.I)
+    re.IGNORECASE)
 MODEL_TOOLS = {"get_telemetry_statistics", "get_diagnostic_codes", "get_investigation_evidence", "list_sessions",
                "compare_sessions", "search_diagnostic_knowledge", "get_maintenance_history", "get_intermittent_faults"}
 
@@ -175,7 +175,7 @@ class Assistant:
                 if "HTTP 4" in str(exc):
                     continue  # format not supported; try the next one
                 raise
-            text = re.sub(r"<think>.*?</think>", "", text, flags=re.S)
+            text = re.sub(r"<think>.*?</think>", "", text, flags=re.DOTALL)
             start, end = text.find("{"), text.rfind("}")
             try:
                 return Answer.model_validate_json(text[start:end + 1])

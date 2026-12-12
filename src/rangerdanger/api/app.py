@@ -383,7 +383,7 @@ def create_app(store: Store | None = None) -> FastAPI:
 
     @app.delete("/api/{table}/{ident}")
     def delete_entry(table: Literal["maintenance", "reminders"], ident: str):
-        if not store.run(f"DELETE FROM {table} WHERE n=?", parse_id(table, ident)).rowcount:  # noqa: S608
+        if not store.run(f"DELETE FROM {table} WHERE n=?", parse_id(table, ident)).rowcount:
             raise HTTPException(404, f"{ident} not found")
         return {"deleted": ident}
 

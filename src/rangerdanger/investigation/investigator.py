@@ -103,10 +103,10 @@ class Investigator:
         sessions = sorted({d["session"] for d in dets})
         marks = ",".join("?" * len(sessions))
         # Everything that fired in those sessions is context, including other categories.
-        context = self.store.rows(f"SELECT n, rule_id, session FROM detections WHERE session IN ({marks})",  # noqa: S608
+        context = self.store.rows(f"SELECT n, rule_id, session FROM detections WHERE session IN ({marks})",
                                   *sessions)
         codes: dict[str, int] = {}
-        for e in self.store.rows(f"SELECT data, session FROM events WHERE kind='dtc' AND session IN ({marks})",  # noqa: S608
+        for e in self.store.rows(f"SELECT data, session FROM events WHERE kind='dtc' AND session IN ({marks})",
                                  *sessions):
             for c in e["data"]["stored"] + e["data"]["pending"]:
                 codes[c] = e["session"]
@@ -165,7 +165,7 @@ class Investigator:
             value = row.get(st.signal)
         else:
             fn = {"min": "MIN", "max": "MAX", "mean": "AVG"}[st.stat]
-            value = self.store.one(f"SELECT {fn}(value) v FROM samples WHERE session=? AND signal=?",  # noqa: S608
+            value = self.store.one(f"SELECT {fn}(value) v FROM samples WHERE session=? AND signal=?",
                                    n, st.signal)["v"]
         if value is None or not (value > st.value if st.op == ">" else value < st.value):
             return []

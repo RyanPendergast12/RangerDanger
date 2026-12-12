@@ -1,6 +1,7 @@
 """Read-only queries shared by the API, the MCP server, reports and the AI assistant."""
 from __future__ import annotations
 
+import itertools
 import re
 import statistics
 from datetime import date, datetime, timedelta
@@ -35,7 +36,7 @@ class Queries:
         self.s = store
 
     def _get(self, table: str, ident: str) -> dict:
-        row = self.s.one(f"SELECT * FROM {table} WHERE n=?", parse_id(table, ident))  # noqa: S608
+        row = self.s.one(f"SELECT * FROM {table} WHERE n=?", parse_id(table, ident))
         if row is None:
             raise KeyError(f"{ident} not found")
         return present(table, row)
@@ -284,7 +285,7 @@ class Queries:
             hit = [i for i, s in enumerate(order) if s in seen]
             if not hit:
                 continue
-            clean = sum(b - a - 1 for a, b in zip(hit, hit[1:], strict=False))
+            clean = sum(b - a - 1 for a, b in itertools.pairwise(hit))
             temps = [o["coolant"] for o in g["onsets"] if o["coolant"] is not None]
             notes = []
             if len(hit) > 1:
