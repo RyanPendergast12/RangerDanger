@@ -1,0 +1,22 @@
+name: Feature request
+description: Suggest an improvement
+labels: [enhancement]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        RangerDanger is read-only. Clearing codes, actuator tests, coding and flashing will not be added.
+  - type: textarea
+    id: problem
+    attributes:
+      label: What problem would this solve?
+    validations: {required: true}
+  - type: textarea
+    id: idea
+    attributes:
+      label: What would you like to see?
+  - type: textarea
+    id: sources
+    attributes:
+      label: Sources
+      description: For a new rule or vehicle fact, link where the threshold or fact comes from.

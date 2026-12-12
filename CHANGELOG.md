@@ -1,0 +1,24 @@
+# Changelog
+
+The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). There are no releases yet.
+
+## [Unreleased]
+
+Tested with the simulator only. Nothing has been tested on a real truck.
+
+### Added
+
+- Read-only gate: an allowlist that every adapter command passes
+- Echo check before every request is released, and no automatic protocol search
+- J1850 PWM and ELM327 parsing, a serial link, and a collector with limited reconnects
+- Simulator with 29 synthetic scenarios
+- 42 detection rules with sources, and investigations with ranked hypotheses
+- Local API, reports, exports, maintenance log, retention and backup
+- MCP server with 35 tools, and an optional AI assistant that is off by default
+- PowerShell scripts for setup, checks, demo, live use, backup and restore
+- Continuous integration, dependency audits and a secret scan
+- Vehicle, hardware and protocol research for the 2004 Ford Ranger
+
+### In progress
+
+- Dashboard
