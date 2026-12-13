@@ -1,5 +1,5 @@
 import { mkdirSync } from "node:fs";
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type APIRequestContext, type Page } from "@playwright/test";
 
 const SCREENS: Record<string, string> = {
   "": "Command center", live: "Live telemetry", investigations: "Investigations", detections: "Detections", codes: "Diagnostics",
@@ -137,6 +137,129 @@ test("charts zoom and the export downloads", async ({ page }) => {
   const download = page.waitForEvent("download");
   await page.getByRole("link", { name: "Export CSV" }).click();
   expect((await download).suggestedFilename()).toBe("S-000007.csv");
+});
+
+const EMPTY = "No external logger recording imported for this session; see docs/LOGGER-IMPORT.md";
+/** The sample history attaches one synthetic trace to one session; find it instead of guessing its id. */
+async function sessionWithTrace(request: APIRequestContext) {
+  const rows = (await (await request.get("/api/sessions?vehicle_id=sim-ranger&limit=500")).json()) as { id: string }[];
+  for (const r of rows) {
+    if (((await (await request.get(`/api/sessions/${r.id}/imports`)).json()) as unknown[]).length) return r.id;
+  }
+  throw new Error("no session has an imported logger trace");
+}
+
+test("the synthetic logger trace is plotted next to the adapter voltage, labelled and within its point budget", async ({ page, request }) => {
+  await startSimulated(page);
+  const demo = await sessionWithTrace(request);
+  const detail = (await (await request.get(`/api/sessions/${demo}`)).json()) as { summary: { signals: Record<string, unknown> } };
+  const urls: string[] = [];
+  page.on("request", (r) => { if (r.url().includes("/telemetry")) urls.push(r.url()); });
+  const first = page.waitForResponse((r) => r.url().includes("signals=logger_voltage"));
+  await page.goto(`/#/explorer?session=${demo}&signals=adapter_voltage,module_voltage,logger_voltage`);
+  const body = (await (await first).json()) as { series: { logger_voltage: { t: number[]; samples: number; external: boolean; synthetic: boolean } } };
+  const sent = Number(new URL((await first).url()).searchParams.get("points"));
+  expect(sent).toBeGreaterThanOrEqual(10);
+  expect(sent).toBeLessThanOrEqual(2000); // chart budget, far below the API cap of 20000
+  const got = body.series.logger_voltage;
+  expect(got.external).toBe(true);
+  expect(got.synthetic).toBe(true);
+  expect(got.samples).toBeGreaterThan(got.t.length); // the trace was reduced, not sent whole
+  expect(got.t.length).toBeLessThanOrEqual(sent);
+  // One plot with each source named for what it is.
+  const plot = page.getByRole("figure").filter({ hasText: "Voltage from separate sources" });
+  await expect(plot.getByText("Adapter (OBD pin 16, about 1 sample/s)").first()).toBeVisible();
+  await expect(plot.getByText("External logger (battery posts, fast)").first()).toBeVisible();
+  if ("module_voltage" in detail.summary.signals) await expect(plot.getByText("Module (PCM)").first()).toBeVisible();
+  else await expect(plot.getByText("Module (PCM)")).toHaveCount(0); // not recorded: left out, never drawn as zero
+  await expect(page.getByRole("checkbox", { name: /External logger voltage/ })).toBeChecked();
+  // Provenance.
+  const panel = page.getByRole("region", { name: "External logger recording" }).or(page.locator("section", { hasText: "External logger recording" })).first();
+  await expect(panel.getByText("SYNTHETIC TRACE")).toBeVisible();
+  await expect(panel.getByText("synthetic demo trace")).toBeVisible();
+  await expect(panel.getByText("synthetic-logger-demo.csv")).toBeVisible();
+  await expect(panel.getByText("1,000 Hz")).toBeVisible();
+  await expect(panel.getByText("4,000", { exact: true })).toBeVisible();
+  await expect(panel.getByText("60 s", { exact: true })).toBeVisible();
+  await expect(panel.getByText("NOT ALIGNED")).toHaveCount(0); // the demo trace carries an offset
+  await expect(panel.getByText(/nothing here has been validated on a real truck/i)).toBeVisible();
+  await expect(page.getByTestId("logger-points")).toContainText(`Plotted ${got.t.length.toLocaleString()} of 4,000`);
+  // The whole session is asked for without a start, so data before t=0 is never clipped.
+  expect(urls.filter((u) => /[?&]start=0(&|$)/.test(u))).toEqual([]);
+
+  // Zooming asks again once, with the visible range and the same budget.
+  const zoomed = page.waitForRequest((r) => r.url().includes("signals=logger_voltage") && r.url().includes("start="));
+  const over = page.locator(".u-over").first();
+  const box = (await over.boundingBox())!;
+  await page.mouse.move(box.x + box.width * 0.2, box.y + 40);
+  await page.mouse.down();
+  await page.mouse.move(box.x + box.width * 0.5, box.y + 40, { steps: 8 });
+  await page.mouse.up();
+  const again = new URL((await zoomed).url());
+  expect(Number(again.searchParams.get("points"))).toBeLessThanOrEqual(2000);
+  await page.waitForTimeout(800);
+  expect(urls.filter((u) => u.includes("signals=logger_voltage") && u.includes("start=")).length).toBe(1);
+});
+
+test("sessions without an import say so, and a trace that is not aligned says so", async ({ page, request }) => {
+  await startSimulated(page);
+  const demo = await sessionWithTrace(request);
+  const none = ["S-000007", "S-000001"].find((id) => id !== demo)!;
+  await page.goto(`/#/explorer?session=${none}&signals=adapter_voltage`);
+  await expect(page.getByText(EMPTY)).toBeVisible();
+  await page.getByRole("checkbox", { name: /External logger voltage/ }).check();
+  await expect(page.getByText(EMPTY)).toBeVisible(); // still plain text, no zero line
+  await expect(page.locator(".no-data")).toHaveCount(0);
+
+  // Electrical health shows the same empty state for the latest session.
+  await visit(page, "electrical", "Electrical health");
+  await expect(page.getByText(EMPTY)).toBeVisible();
+
+  // A trace without an offset, with a backend warning, is flagged everywhere it is described.
+  await page.route(`**/api/sessions/${none}/imports`, (r) => r.fulfill({ json: [{
+    id: "IMP-000099", session: none, signal: "logger_voltage", file_name: "C:\\logs\\crank.csv", sha256: "0", imported_at: "2026-01-01T00:00:00+00:00", format: "picoscope-style-csv",
+    device: "Test logger", channel: "A", unit_original: "V", scale_to_volts: 1, samples: 10, rate_hz: 100, interval_s: 0.01, offset_s: 0, aligned: false, synthetic: false,
+    note: "", t_first: 0, t_last: 0.1, warnings: ["Test warning: file may be cut off"] }] }));
+  await page.goto(`/#/explorer?session=${none}&signals=adapter_voltage`);
+  await page.reload();
+  await expect(page.getByText("NOT ALIGNED")).toBeVisible();
+  await expect(page.getByText("crank.csv")).toBeVisible();
+  await expect(page.getByText("Test warning: file may be cut off")).toBeVisible();
+  await expect(page.getByText("SYNTHETIC TRACE")).toHaveCount(0);
+});
+
+test("MOCKED responses: adapter, module and logger voltage render together in one plot", async ({ page }) => {
+  // The demo never records module voltage (PID 0x42 is not in the simulator), so this test feeds the page mocked API answers.
+  await startSimulated(page);
+  const id = "S-000007";
+  const N = 2000;
+  const slow = Array.from({ length: 181 }, (_, i) => i);
+  const fast = Array.from({ length: N }, (_, i) => 60 + i / 1000);
+  const series = (t: number[], v: (x: number) => number, extra = {}) => ({ t, v: t.map(v), unit: "V", source: "mock", samples: t.length, ...extra });
+  const asked: string[] = [];
+  await page.route(`**/api/sessions/${id}/imports`, (r) => r.fulfill({ json: [{
+    id: "IMP-000098", session: id, signal: "logger_voltage", file_name: "mock-logger.csv", sha256: "0", imported_at: "2026-01-01T00:00:00+00:00", format: "picoscope-style-csv",
+    device: "mocked logger", channel: "A", unit_original: "V", scale_to_volts: 1, samples: N, rate_hz: 1000, interval_s: 0.001, offset_s: 60, aligned: true, synthetic: true,
+    note: "", t_first: 60, t_last: 62, warnings: [] }] }));
+  await page.route(new RegExp(`/api/sessions/${id}/telemetry`), (r) => {
+    const url = r.request().url();
+    asked.push(url);
+    const logger = url.includes("signals=logger_voltage");
+    return r.fulfill({ json: { session: id, series: logger
+      ? { logger_voltage: series(fast, (x) => 12.5 + 0.05 * Math.sin(x * 50), { external: true, synthetic: true, aligned: true, imports: ["IMP-000098"] }) }
+      : { adapter_voltage: series(slow, () => 13.9), module_voltage: series(slow, () => 13.7) } } });
+  });
+  await page.goto(`/#/explorer?session=${id}&signals=adapter_voltage,module_voltage,logger_voltage`);
+  const plots = page.getByRole("figure").filter({ hasText: "Voltage from separate sources" });
+  await expect(plots).toHaveCount(1);
+  await expect(plots.getByText("Adapter (OBD pin 16, about 1 sample/s)").first()).toBeVisible();
+  await expect(plots.getByText("Module (PCM)").first()).toBeVisible();
+  await expect(plots.getByText("External logger (battery posts, fast)").first()).toBeVisible();
+  await expect(page.getByText("SYNTHETIC TRACE")).toBeVisible();
+  await expect(page.getByTestId("logger-points")).toHaveText(`Plotted all ${N.toLocaleString()} logger samples in view.`);
+  const sent = asked.filter((u) => u.includes("signals=logger_voltage")).map((u) => Number(new URL(u).searchParams.get("points")));
+  expect(sent.length).toBeGreaterThan(0);
+  for (const p of sent) { expect(p).toBeLessThanOrEqual(2000); expect(p).toBeGreaterThanOrEqual(N); } // the mocked length fits the budget
 });
 
 test("reports keep the synthetic label", async ({ page }) => {

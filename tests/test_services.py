@@ -141,7 +141,7 @@ def test_mcp_tools_over_a_client_session(seeded):
             inv = (await c.call_tool("list_investigations", v)).structured_content["result"][0]["id"]
             args = {"get_module_capabilities": v | {"address": "10"}, "query_historical_telemetry": {
                 "session_id": "S-000001", "signals": ["rpm"]}, "get_telemetry_statistics": {
-                "session_id": "S-000001", "signal": "rpm"}, "get_session_summary": {"session_id": "S-000001"},
+                "session_id": "S-000001", "signal": "rpm"}, "list_logger_imports": {"session_id": "S-000001"}, "get_session_summary": {"session_id": "S-000001"},
                 "compare_sessions": {"session_a": "S-000001", "session_b": "S-000002"},
                 "get_detection_details": {"detection_id": "DET-000001"}, "evaluate_rule_against_recording": {
                 "rule_id": "RD-ELEC-004", "session_id": "S-000005"}, "get_investigation": {"investigation_id": inv},

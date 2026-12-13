@@ -15,6 +15,7 @@ from .protocol.signals import SIGNALS
 from .simulator.scenarios import SCENARIOS
 from .store import Store, parse_id, public_id
 
+MAX_POINTS = 20000  # most points one telemetry request may return
 _REFS = {"session": "sessions", "investigation": "investigations", "detection": "detections"}
 
 
@@ -64,7 +65,8 @@ class Queries:
                        "ORDER BY started_at DESC LIMIT 1", vehicle_id)
         if not r:
             return {"discovered": False, "note": "No connection yet. Every capability is unknown.",
-                    "signals": {s: "unknown" for s in SIGNALS}, "services": {}, "modules": [], "pids": []}
+                    "signals": {s: "unknown" for s in SIGNALS if not SIGNALS[s].external},
+                    "services": {}, "modules": [], "pids": []}
         return {"discovered": True, "session": public_id("sessions", r["n"]), "at": r["started_at"]} | r["capabilities"]
 
     # -- sessions and telemetry
@@ -94,26 +96,79 @@ class Queries:
             raise KeyError(f"{session} not found")
         return n
 
-    def telemetry(self, session: str, signals: list[str], t0: float = 0, t1: float = 1e9, points: int = 800) -> dict:
+    def telemetry(self, session: str, signals: list[str], t0: float = -1e9, t1: float = 1e9, points: int = 800) -> dict:
         """Min/max-preserving downsample, so short dips stay visible in long recordings."""
         n = self._n(session)
+        points = max(10, min(points, MAX_POINTS))
         out = {}
         for sig in signals:
             if sig not in SIGNALS:
                 raise KeyError(f"unknown signal {sig!r}")
+            if SIGNALS[sig].external:
+                out[sig] = self._logger_series(n, sig, t0, t1, points)
+                continue
             rows = self.s.rows("SELECT t, value FROM samples WHERE session=? AND signal=? AND t BETWEEN ? AND ? "
                                "ORDER BY t", n, sig, t0, t1)
-            pts = [(r["t"], r["value"]) for r in rows]
-            if len(pts) > points:
-                size = -(-len(pts) * 2 // points)
-                kept = []
-                for i in range(0, len(pts), size):
-                    chunk = pts[i:i + size]
-                    kept += sorted({min(chunk, key=lambda p: p[1]), max(chunk, key=lambda p: p[1])})
-                pts = kept
+            pts = _minmax([(r["t"], r["value"]) for r in rows], points)
             out[sig] = {"t": [p[0] for p in pts], "v": [p[1] for p in pts], "unit": SIGNALS[sig].unit,
                         "source": SIGNALS[sig].source, "samples": len(rows)}
         return {"session": session, "series": out}
+
+    def _logger_series(self, n: int, sig: str, t0: float, t1: float, points: int) -> dict:
+        """Imported logger samples in session time. Reduced in SQL: the raw rows never reach Python."""
+        got_all, total, ids = [], 0, []
+        imps = self.s.rows("SELECT n, offset_s, aligned, synthetic FROM imports WHERE session=? AND signal=? ORDER BY n",
+                           n, sig)
+        points_each = max(2, points // max(1, len(imps)))  # the budget is shared, then trimmed below
+        for imp in imps:
+            off, i = imp["offset_s"], imp["n"]
+            lo = self.s.one("SELECT seq FROM logger_samples WHERE import_id=? AND t_src>=? ORDER BY t_src LIMIT 1",
+                            i, t0 - off)
+            hi = self.s.one("SELECT seq FROM logger_samples WHERE import_id=? AND t_src<=? ORDER BY t_src DESC LIMIT 1",
+                            i, t1 - off)
+            ids.append(public_id("imports", i))
+            if lo is None or hi is None or hi["seq"] < lo["seq"]:
+                continue
+            a, b = lo["seq"], hi["seq"]
+            count = b - a + 1
+            total += count
+            if count <= points_each:
+                rows = self.s.rows("SELECT t_src, value FROM logger_samples WHERE import_id=? AND seq BETWEEN ? AND ? "
+                                   "ORDER BY seq", i, a, b)
+                got = {(r["t_src"], r["value"]) for r in rows}
+            else:
+                size = -(-count // max(1, points_each // 2))
+                got = set()
+                for agg in ("MIN", "MAX"):  # SQLite returns the row that holds the MIN or MAX in the bare column
+                    got |= {(r["t_src"], r["v"]) for r in self.s.rows(
+                        f"SELECT t_src, {agg}(value) v FROM logger_samples WHERE import_id=? AND seq BETWEEN ? AND ? "
+                        "GROUP BY (seq-?)/?", i, a, b, a, size)}
+            got_all += [(t + off, v) for t, v in got]
+        pts = _minmax(sorted(got_all), points)
+        return {"t": [p[0] for p in pts], "v": [p[1] for p in pts], "unit": SIGNALS[sig].unit, "source": SIGNALS[sig].source, "samples": total,
+                "external": True, "imports": ids, "aligned": bool(imps) and all(x["aligned"] for x in imps),
+                "synthetic": any(x["synthetic"] for x in imps)}
+
+    def imports(self, session: str) -> list[dict]:
+        """Provenance of every external logger recording attached to a session. Samples are not included."""
+        n = self._n(session)
+        s = self.s.one("SELECT summary FROM sessions WHERE n=?", n)
+        last = self.s.one("SELECT MAX(t) t FROM samples WHERE session=?", n)["t"] or 0
+        dur = ((s["summary"] or {}).get("duration_s")) or last
+        out = []
+        for r in self.s.rows("SELECT * FROM imports WHERE session=? ORDER BY n", n):
+            r["aligned"] = bool(r["aligned"])
+            r = present("imports", r)
+            r["t_first"], r["t_last"] = r["t_src_first"] + r["offset_s"], r["t_src_last"] + r["offset_s"]
+            warn = []
+            if not r["aligned"]:
+                warn.append("NOT ALIGNED: the offset was never set, so logger time 0 is shown at session time 0")
+            if r["max_interval_dev"] > 0.01:
+                warn.append(f"sample interval is irregular (up to {r['max_interval_dev']:.0%} from the median)")
+            if r["t_last"] < 0 or r["t_first"] > dur:
+                warn.append("the logger recording does not overlap this session's time range")
+            out.append(r | {"warnings": warn})
+        return out
 
     def latest(self, vehicle_id: str) -> dict:
         """Newest value of every signal with freshness, validity and support status."""
@@ -127,6 +182,8 @@ class Queries:
         support = (s["capabilities"] or {}).get("signals", {})
         out = {}
         for name, sig in SIGNALS.items():
+            if sig.external:  # imported logger data is never a live vehicle reading; see imports()
+                continue
             r = rows.get(name)
             age = round(end - r["t"], 1) if r else None
             out[name] = {"value": r["value"] if r else None, "unit": sig.unit, "label": sig.label,
@@ -137,12 +194,34 @@ class Queries:
                 "synthetic": bool(s["synthetic"]), "signals": out}
 
     def statistics(self, session: str, signal: str) -> dict:
-        data = self.telemetry(session, [signal], points=10**9)["series"][signal]
-        v = data["v"]
+        n = self._n(session)
+        if signal not in SIGNALS:
+            raise KeyError(f"unknown signal {signal!r}")
+        sig = SIGNALS[signal]
+        if sig.external:  # millions of rows: aggregates in SQL, no percentiles
+            r = self.s.one("SELECT COUNT(*) n, MIN(l.value) lo, MAX(l.value) hi, AVG(l.value) m, AVG(l.value*l.value) m2 "
+                           "FROM logger_samples l JOIN imports i ON i.n=l.import_id WHERE i.session=? AND i.signal=?",
+                           n, signal)
+            if not r["n"]:
+                return {"session": session, "signal": signal, "samples": 0}
+            imps = self.s.rows("SELECT n, aligned, synthetic FROM imports WHERE session=? AND signal=? ORDER BY n",
+                               n, signal)
+            warn = []
+            if any(not i["aligned"] for i in imps):
+                warn.append("NOT ALIGNED: at least one import has no offset set; statistics do not depend on it")
+            if len({i["synthetic"] for i in imps}) > 1:
+                warn.append("imports differ in their synthetic flag")
+            return {"session": session, "signal": signal, "unit": sig.unit, "samples": r["n"], "min": r["lo"],
+                    "max": r["hi"], "mean": round(r["m"], 3), "std": round(max(r["m2"] - r["m"] ** 2, 0) ** .5, 3),
+                    "external": True, "source": sig.source, "imports": [public_id("imports", i["n"]) for i in imps],
+                    "synthetic": any(i["synthetic"] for i in imps), "aligned": all(i["aligned"] for i in imps),
+                    "warnings": warn}
+        v = [r["value"] for r in self.s.rows("SELECT value FROM samples WHERE session=? AND signal=? ORDER BY t",
+                                             n, signal)]
         if not v:
             return {"session": session, "signal": signal, "samples": 0}
         q = statistics.quantiles(v, n=20) if len(v) > 1 else [v[0]] * 19
-        return {"session": session, "signal": signal, "unit": data["unit"], "samples": len(v), "min": min(v),
+        return {"session": session, "signal": signal, "unit": sig.unit, "samples": len(v), "min": min(v),
                 "max": max(v), "mean": round(statistics.fmean(v), 3), "std": round(statistics.pstdev(v), 3),
                 "p05": round(q[0], 3), "median": round(statistics.median(v), 3), "p95": round(q[-1], 3)}
 
@@ -388,6 +467,18 @@ class Queries:
 
     def scenarios(self) -> list[dict]:
         return [s.public() for s in SCENARIOS.values()]
+
+
+def _minmax(pts: list[tuple[float, float]], points: int) -> list[tuple[float, float]]:
+    """At most `points` points, keeping the lowest and highest value of every chunk, in time order."""
+    if len(pts) <= points:
+        return pts
+    size = -(-len(pts) * 2 // points)
+    kept = []
+    for i in range(0, len(pts), size):
+        chunk = pts[i:i + size]
+        kept += sorted({min(chunk, key=lambda p: p[1]), max(chunk, key=lambda p: p[1])})
+    return kept
 
 
 def reminder_status(r: dict, odometer: float | None, today: date) -> dict:

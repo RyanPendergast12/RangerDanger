@@ -19,3 +19,5 @@ Tested with the simulator only. Nothing has been tested on a real truck.
 - PowerShell scripts for setup, checks, demo, live use, backup and restore
 - Continuous integration, dependency audits and a secret scan
 - Vehicle, hardware and protocol research for the 2004 Ford Ranger
+- Import of a fast external voltage recording (PicoScope-style CSV) with manual alignment, provenance and duplicate
+  protection, shown in the dashboard beside adapter and module voltage. Tested with synthetic traces only

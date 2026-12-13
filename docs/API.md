@@ -13,7 +13,7 @@ Vehicles are `ranger-2004` (real) and `sim-ranger` (synthetic). Errors are `{"de
 | Status | `GET /api/status` |
 | Vehicles | `GET /api/vehicles`, `GET` and `PATCH /api/vehicles/{id}`, `DELETE /api/vehicles/{id}/data?confirm={id}`, `POST /api/identify` (the VIN is not stored) |
 | Per vehicle | `GET /api/vehicles/{id}/` + `overview`, `capabilities`, `latest`, `codes`, `trends`, `freeze-frame`, `readiness`, `ghosts`, `maintenance`, `before-after?date=YYYY-MM-DD` |
-| Sessions | `GET /api/sessions`, `GET /api/sessions/compare?a=&b=`, `GET` and `DELETE /api/sessions/{id}`, and under it `telemetry`, `quality`, `frames`, `export.csv`, `export.json` |
+| Sessions | `GET /api/sessions`, `GET /api/sessions/compare?a=&b=`, `GET` and `DELETE /api/sessions/{id}`, and under it `telemetry`, `imports`, `quality`, `frames`, `export.csv`, `export.json` |
 | Recording | `GET /api/simulator/scenarios`, `POST /api/simulator/start`, `POST /api/simulator/seed-history`, `GET /api/hardware/ports`, `POST /api/hardware/start`, `POST /api/session/stop` |
 | Findings | `GET /api/detections`, `GET /api/detections/{id}`, `POST /api/detections/{id}/status`, `GET /api/investigations`, `GET /api/investigations/{id}`, `POST /api/investigations/{id}/status` |
 | Rules | `GET /api/rules`, `GET /api/rule-sources`, `POST /api/rules/test` ([format](RULES.md)) |
@@ -24,6 +24,10 @@ Vehicles are `ranger-2004` (real) and `sim-ranger` (synthetic). Errors are `{"de
 
 - `POST /api/hardware/start` needs `"confirm_parked": true` and a port such as `COM5`. Only one session runs at a time.
 - No endpoint accepts an OBD or adapter command.
+- `GET /api/sessions/{id}/imports` lists external fast-logger recordings attached to a session (provenance only; import is CLI-only,
+  see [LOGGER-IMPORT.md](LOGGER-IMPORT.md)). `telemetry` accepts the signal `logger_voltage`: its series has `external: true`,
+  `imports`, `aligned` and `synthetic`, and `t` is session time (it can be negative). `points` is 10 to 20000. `export.json` includes
+  `logger_imports` metadata; neither export contains the raw logger rows.
 - `synthetic` marks simulator data. Exports carry it too; keep it when you process them.
 - A finished session has an `end_reason` in its summary: `completed`, `stopped`, `vehicle_stopped_answering` (it answered, then went quiet),
   `never_connected`, `engine_off_battery_saver` (engine off for 10 minutes), `interrupted` (the app did not close properly) or `error`.

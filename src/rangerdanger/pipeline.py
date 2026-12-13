@@ -1,12 +1,14 @@
 """Session pipeline: collector output -> database -> detection -> investigation -> live subscribers."""
 from __future__ import annotations
 
+import hashlib
 import itertools
 import statistics
 import threading
 from collections import deque
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 
 from . import config
 from .clock import RealClock, SimClock
@@ -282,6 +284,18 @@ class Runner:
         if self._thread:
             self._thread.join(timeout=15)
 
+    def _seed_logger_trace(self, session_id: str) -> None:
+        """Demo only: attach one SYNTHETIC fast-logger trace so the dashboard can show the overlay."""
+        import tempfile
+
+        from .logger_import import import_csv
+        from .simulator.logger_trace import write_csv
+        with tempfile.TemporaryDirectory() as tmp:
+            file = write_csv(Path(tmp) / "synthetic-logger-demo.csv")
+            if self.store.one("SELECT n FROM imports WHERE sha256=?", hashlib.sha256(file.read_bytes()).hexdigest()):
+                return  # seed-history ran before: the same file cannot be imported twice
+            import_csv(self.store, file, session_id, offset_s=60.0, device="synthetic demo trace")
+
     def seed_history(self) -> list[str]:
         """Two weeks of synthetic history with an intermittent electrical fault and a repair."""
         plan = [(14, "healthy_idle"), (13, "normal_drive"), (12, "warm_start"), (11, "healthy_idle"),
@@ -291,6 +305,7 @@ class Runner:
         for i, (days, scenario) in enumerate(plan):
             at = (datetime.now(UTC) - timedelta(days=days)).isoformat(timespec="milliseconds")
             ids.append(self.simulate(scenario, seed=100 + i, started_at=at).id)
+        self._seed_logger_trace(ids[7])  # the low_battery session
         day = (datetime.now(UTC) - timedelta(days=3)).date().isoformat()
         self.store.insert("maintenance", vehicle_id=SIM_VEHICLE, date=day, kind="repair",
                           title="Cleaned and tightened battery terminals (synthetic)", notes="Synthetic example entry.")

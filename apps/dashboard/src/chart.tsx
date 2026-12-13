@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import uPlot from "uplot";
 import { clock, convert, digits, unitOf, useApp } from "./context";
 
-export interface Line { label: string; t: number[]; v: number[]; dash?: boolean; dots?: boolean }
+export interface Line { label: string; t: number[]; v: number[]; dash?: boolean; dots?: boolean; /** Fixed style slot, so a source keeps its look when another line is missing. */ slot?: number }
 export interface Mark { t: number; label: string; strong?: boolean }
 interface Props {
   title: string; unit: string; lines: Line[]; range?: [number, number]; height?: number; marks?: Mark[];
@@ -10,8 +10,8 @@ interface Props {
   onZoom?: (range: [number, number]) => void; /** Charts with the same key share a crosshair. */ sync?: string;
   dates?: boolean; note?: string;
 }
-// Two lines at most share a plot (bank 1 and bank 2): solid light and dashed grey, so colour stays free for severity.
-const STROKES = ["#eeece6", "#a3abaf"];
+// Three lines at most share a plot: solid light, dashed grey, then a muted sand. None is a severity colour.
+const STROKES = ["#eeece6", "#a3abaf", "#c9b88a"]; // a third line (voltage sources) is told apart by colour and by its label
 
 /** Breaks the line where nothing was recorded, so silence never looks like a steady value. */
 function withGaps(t: number[], v: number[]): [number[], (number | null)[]] {
@@ -49,7 +49,7 @@ export function Chart({ title, unit, lines, range, height = 150, marks = [], ban
   const series = lines.map((l) => withGaps(l.t, l.v.map((y) => convert(y, unit, settings.units))));
   const data = series.length === 1 ? (series[0] as uPlot.AlignedData)
     : uPlot.join(series as uPlot.AlignedData[], series.map(() => [1, 2]));
-  const shape = lines.map((l) => `${l.label}${l.dash}${l.dots}`).join() + shown + height + sync + dates;
+  const shape = lines.map((l) => `${l.label}${l.dash}${l.dots}${l.slot}`).join() + shown + height + sync + dates;
 
   useEffect(() => {
     const el = box.current!;
@@ -70,8 +70,8 @@ export function Chart({ title, unit, lines, range, height = 150, marks = [], ban
       axes: [{ ...axis, size: 26, space: 70, values: (_u, v) => v.map((x) => when(x)) },
         { ...axis, size: 50, space: 32, values: (_u, v) => v.map((x) => x.toLocaleString("en-US")) }],
       series: [{}, ...lines.map((l, i): uPlot.Series => ({
-        label: l.label, stroke: STROKES[i] ?? STROKES[0]!, width: l.dots ? 1 : 1.75, spanGaps: false, dash: l.dash ? [5, 4] : [],
-        points: { show: Boolean(l.dots), size: 8, fill: STROKES[i] ?? "#fff", stroke: "#222527" } }))],
+        label: l.label, stroke: STROKES[l.slot ?? i] ?? STROKES[0]!, width: l.dots ? 1 : 1.75, spanGaps: false, dash: l.dash ? [5, 4] : [],
+        points: { show: Boolean(l.dots), size: 8, fill: STROKES[l.slot ?? i] ?? "#fff", stroke: "#222527" } }))],
       hooks: {
         setCursor: [(u) => {
           const i = u.cursor.idx;
@@ -137,7 +137,7 @@ export function Chart({ title, unit, lines, range, height = 150, marks = [], ban
         <span className="text-dim flex flex-wrap gap-x-4">
           {lines.length > 1 ? lines.map((l, i) => (
             <span key={l.label} className="inline-flex items-center gap-1.5">
-              <svg width="18" height="4" aria-hidden="true"><line x1="0" x2="18" y1="2" y2="2" stroke={STROKES[i]} strokeWidth="2" strokeDasharray={l.dash ? "5 4" : ""} /></svg>
+              <svg width="18" height="4" aria-hidden="true"><line x1="0" x2="18" y1="2" y2="2" stroke={STROKES[l.slot ?? i]} strokeWidth="2" strokeDasharray={l.dash ? "5 4" : ""} /></svg>
               {l.label} <span className="num text-ink">{read(at ? at.y[i] : latest[i])}</span></span>))
             : <span className="num text-ink">{read(at ? at.y[0] : latest[0])}</span>}
           {at && <span>{dates ? "on" : "at"} {when(at.x)}</span>}

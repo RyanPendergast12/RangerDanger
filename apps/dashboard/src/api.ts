@@ -22,7 +22,7 @@ export interface Vehicle {
   odometer_km: number | null; sessions: number; profile_data?: ProfileData | null;
 }
 export interface SignalDef {
-  name: string; label: string; unit: string; group: string; source: string; lo: number; hi: number; pid: string | null;
+  name: string; label: string; unit: string; group: string; source: string; lo: number; hi: number; pid: string | null; external?: boolean;
 }
 export interface LatestSignal {
   value: number | null; unit: string; label: string; source: string; t: number | null; age_s: number | null;
@@ -121,7 +121,14 @@ export interface Settings {
   ai_context_chars: number; ai_timeout_s: number; retention_days: number; raw_frame_retention_days: number;
   units: "metric" | "imperial"; min_request_interval_ms: number;
 }
-export interface Series { t: number[]; v: number[]; unit: string; source: string; samples: number }
+export interface Series { t: number[]; v: number[]; unit: string; source: string; samples: number; external?: boolean; aligned?: boolean; synthetic?: boolean }
+/** One imported external logger recording (GET /sessions/{id}/imports). Times are session seconds. */
+export interface LoggerImport {
+  id: string; session: string; signal: string; file_name: string; sha256: string; imported_at: string; format: string;
+  device: string; channel: string | null; unit_original: string; scale_to_volts: number; samples: number;
+  rate_hz: number | null; interval_s: number | null; offset_s: number; aligned: boolean; synthetic: boolean; note: string;
+  t_first: number; t_last: number; warnings: string[];
+}
 export interface Telemetry { session: string; series: Record<string, Series> }
 export interface Quality {
   requests: number; errors: number; errors_by_kind: Record<string, number>; good_percent: number | null;

@@ -21,9 +21,11 @@ class Signal:
     size: int = 0
     decode: Callable[[bytes], float] | None = None
     tier: int = 2  # 1 = every poll cycle, 2 = rotating, 3 = slow
+    external: bool = False  # imported from a separate logger: never polled, simulated, or stored in `samples`
 
     def public(self) -> dict:
-        return {k: getattr(self, k) for k in ("name", "label", "unit", "group", "source", "lo", "hi")} | {
+        return {k: getattr(self, k) for k in ("name", "label", "unit", "group", "source", "lo", "hi",
+                                              "external")} | {
             "pid": f"{self.pid:02X}" if self.pid is not None else None
         }
 
@@ -80,6 +82,10 @@ _ALL = [
     _s("ambient_temp", "Ambient temperature", "°C", "engine", -40, 215, 0x46, 1, _temp, 3),
     Signal("adapter_voltage", "Adapter voltage (OBD pin 16)", "V", "electrical",
            "Adapter ATRV reading at the OBD port; not battery terminal voltage", 0, 30),
+    # lo/hi is only an instrument plausibility bound for imports, not a diagnostic threshold.
+    Signal("logger_voltage", "External logger voltage (battery posts)", "V", "electrical",
+           "Imported from a separate fast logger on the battery posts. Not adapter_voltage (OBD pin 16) "
+           "and not module_voltage (PCM).", -60, 60, external=True),
     Signal("latency_ms", "Response latency", "ms", "data", "Measured by the collector", 0, 10000),
     Signal("trim_total_1", "Total fuel trim B1", "%", "fuel", "Derived: short trim + long trim, bank 1", -200, 200),
     Signal("trim_total_2", "Total fuel trim B2", "%", "fuel", "Derived: short trim + long trim, bank 2", -200, 200),

@@ -1,8 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { useApi, type SessionDetail, type SessionRow, type Telemetry } from "../api";
+import { useApi, type Series, type SessionDetail, type SessionRow, type Telemetry } from "../api";
 import { Chart, indexAt, type Line } from "../chart";
 import { clock, convert, dateTime, digits, endText, eventText, plural, unitOf, useApp, useRecordVehicle, useRoute, useUnits } from "../context";
 import { Cluster, type Reading } from "../gauges";
+import { LoggerProvenance, useLogger, useWidth, VOLTS, voltageLines } from "../logger";
 import { Choice, Empty, Field, Load, NoSessions, Page, Panel, Sev, Table } from "../ui";
 import { SessionTable } from "./monitor";
 
@@ -40,8 +41,14 @@ function Explore({ rows, first, pick }: { rows: SessionRow[]; first: string; pic
   useEffect(() => setQuery("explorer", { session: id, signals: on.join(",") }), [id, on]);
   const end = session.data?.summary?.duration_s ?? 0;
   const stats = session.data?.summary?.signals ?? {};
-  const range: [number, number] = zoom ?? [0, end];
-  const data = useApi<Telemetry>(on.length ? `/sessions/${id}/telemetry?signals=${on.join(",")}&start=${range[0]}&end=${zoom ? range[1] : 1e9}&points=1500` : null);
+  const [box, width] = useWidth();
+  const logger = useLogger(id, zoom, on.includes("logger_voltage"), width);
+  // Logger data can start before the trigger (negative session time) or run past the end, so the whole-session range grows to hold it.
+  const held = on.includes("logger_voltage") ? logger.imports.data ?? [] : [];
+  const range: [number, number] = zoom ?? [Math.min(0, ...held.map((i) => i.t_first)), Math.max(end, ...held.map((i) => i.t_last))];
+  const plain = on.filter((s) => s !== "logger_voltage");
+  // The whole session is requested without start or end, so nothing before t=0 is clipped. A zoom waits for the logger's debounce.
+  const data = useApi<Telemetry>(plain.length && !logger.pending ? `/sessions/${id}/telemetry?signals=${plain.join(",")}&points=1500${logger.query}` : null);
   const last = useRef<Telemetry>(undefined); // keep the old picture while a zoom loads
   if (data.data) last.current = data.data;
   const shown = data.data ?? (last.current?.session === id ? last.current : undefined);
@@ -54,24 +61,32 @@ function Explore({ rows, first, pick }: { rows: SessionRow[]; first: string; pic
     </div>
     <div className="grid gap-6 lg:grid-cols-[230px_minmax(0,1fr)] items-start">
       <Panel title="Signals" aside={<button className="underline" onClick={() => setOn([])}>Clear</button>}>
-        {recorded.length ? <fieldset className="flex flex-wrap lg:flex-col gap-x-5 gap-y-1.5 max-h-56 lg:max-h-none overflow-y-auto"><legend className="sr-only">Signals to plot</legend>{recorded.map((s) => (
+        {recorded.length ? <fieldset className="flex flex-wrap lg:flex-col gap-x-5 gap-y-1.5 max-h-56 lg:max-h-none overflow-y-auto"><legend className="sr-only">Signals to plot</legend>{[...recorded, ...(signals.logger_voltage ? ["logger_voltage"] : [])].map((s) => (
           <label key={s} className="flex gap-2 items-start text-[14px]"><input type="checkbox" className="mt-0.5" checked={on.includes(s)}
-            onChange={() => setOn(on.includes(s) ? on.filter((x) => x !== s) : [...on, s])} />{signals[s]!.label}</label>))}</fieldset>
+            onChange={() => setOn(on.includes(s) ? on.filter((x) => x !== s) : [...on, s])} />{signals[s]!.label}{s === "logger_voltage" && logger.imports.data?.length === 0 && " (none imported)"}</label>))}</fieldset>
           : <p className="text-dim">{session.loading ? "Loading" : "This session has no summary yet. It may still be recording."}</p>}
       </Panel>
-      <div className="flex flex-col gap-6 min-w-0">
+      <div ref={box} className="flex flex-col gap-6 min-w-0">
         <form className="flex flex-wrap items-end gap-3" key={`${range}`} onSubmit={(e) => { e.preventDefault(); const f = new FormData(e.currentTarget); const [a, b] = [Number(f.get("from")), Number(f.get("to"))]; if (b > a) setZoom([a, b]); }}>
-          <div className="w-28"><Field label="From (s)"><input name="from" type="number" min={0} step="any" defaultValue={range[0].toFixed(0)} /></Field></div>
-          <div className="w-28"><Field label="To (s)"><input name="to" type="number" min={0} step="any" defaultValue={range[1].toFixed(0)} /></Field></div>
+          <div className="w-28"><Field label="From (s)"><input name="from" type="number" min={Math.floor(range[0])} step="any" defaultValue={range[0].toFixed(0)} /></Field></div>
+          <div className="w-28"><Field label="To (s)"><input name="to" type="number" min={Math.floor(range[0])} step="any" defaultValue={range[1].toFixed(0)} /></Field></div>
           <button className="btn">Show range</button>
           {zoom && <button type="button" className="btn" onClick={() => setZoom(null)}>Show whole session</button>}
         </form>
         {!on.length ? <Empty title="No signals selected">Tick a signal to plot it.</Empty> : <Panel>
-          {data.error ? <Load from={data}>{() => null}</Load> : !shown ? <p className="text-dim">Loading</p> : <div className="flex flex-col gap-5">{on.filter((s) => shown.series[s]).map((s) => {
-            const x = shown.series[s]!;
-            return <Chart key={s} title={signals[s]!.label} unit={x.unit} lines={[{ label: signals[s]!.label, t: x.t, v: x.v }]} range={range[1] > range[0] ? range : [0, 1]} onZoom={setZoom} sync="explorer"
-              marks={session.data?.findings.map((f) => ({ t: f.t_first, label: f.title, strong: true })) ?? []} />;
-          })}<p className="text-faint text-[13px]">Amber dashed lines mark findings. Breaks in a line mean nothing was recorded. Long recordings are thinned for display, keeping every high and low.</p></div>}</Panel>}
+          {data.error ? <Load from={data}>{() => null}</Load> : !shown && plain.length ? <p className="text-dim">Loading</p> : <div className="flex flex-col gap-5">{(() => {
+            const all: Record<string, Series | undefined> = { ...shown?.series, logger_voltage: logger.series };
+            const volts = on.filter((s) => VOLTS.includes(s));
+            const combined = volts.length > 1; // two or more voltage sources: one plot, so they can be compared on one axis
+            const marks = session.data?.findings.map((f) => ({ t: f.t_first, label: f.title, strong: true })) ?? [];
+            const span = range[1] > range[0] ? range : [0, 1] as [number, number];
+            return <>{combined && voltageLines(all, volts).length > 0 && <Chart title="Voltage from separate sources" unit="V" lines={voltageLines(all, volts)} range={span} onZoom={setZoom} sync="explorer" marks={marks} />}
+              {on.filter((s) => (!combined || !VOLTS.includes(s)) && all[s]).map((s) => {
+                const x = all[s]!;
+                return <Chart key={s} title={signals[s]!.label} unit={x.unit} lines={[{ label: signals[s]!.label, t: x.t, v: x.v }]} range={span} onZoom={setZoom} sync="explorer" marks={marks} />;
+              })}</>;
+          })()}<p className="text-faint text-[13px]">Amber dashed lines mark findings. Breaks in a line mean nothing was recorded. Long recordings are thinned for display, keeping every high and low.</p></div>}</Panel>}
+        <Panel title="External logger recording" aside="Imported from a separate fast voltage logger"><LoggerProvenance imports={logger.imports} series={logger.series} points={logger.points} /></Panel>
         {on.some((s) => stats[s]) && <Panel title="Statistics" aside="Whole session"><Table label="Statistics" head={["Signal", "Lowest", "Average", "Highest", "Samples", "Source"]}>{on.filter((s) => stats[s]).map((s) => {
           const [x, u] = [stats[s]!, signals[s]!.unit];
           return <tr key={s}><td className="min-w-40">{signals[s]!.label}</td><td className="num whitespace-nowrap">{show(x.min, u)}</td><td className="num whitespace-nowrap">{show(x.mean, u)}</td><td className="num whitespace-nowrap">{show(x.max, u)}</td><td className="num">{x.n.toLocaleString()}</td><td className="text-dim min-w-48">{signals[s]!.source}</td></tr>;

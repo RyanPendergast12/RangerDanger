@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import sqlite3
 import threading
+from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -36,9 +37,18 @@ CREATE TABLE IF NOT EXISTS reminders(n INTEGER PRIMARY KEY AUTOINCREMENT, vehicl
   interval_km REAL, interval_days INTEGER, last_km REAL, last_date TEXT, source TEXT);
 CREATE TABLE IF NOT EXISTS audit(n INTEGER PRIMARY KEY AUTOINCREMENT, at TEXT, kind TEXT, detail TEXT);
 CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY, value TEXT);
+CREATE TABLE IF NOT EXISTS imports(n INTEGER PRIMARY KEY AUTOINCREMENT, session INTEGER, kind TEXT, signal TEXT,
+  file_name TEXT, sha256 TEXT, imported_at TEXT, format TEXT, device TEXT, channel TEXT, unit_original TEXT,
+  scale_to_volts REAL, samples INTEGER, t_src_first REAL, t_src_last REAL, interval_s REAL, rate_hz REAL,
+  max_interval_dev REAL, offset_s REAL, aligned INTEGER, synthetic INTEGER, note TEXT DEFAULT '');
+CREATE UNIQUE INDEX IF NOT EXISTS imports_sha ON imports(sha256);
+CREATE INDEX IF NOT EXISTS imports_session ON imports(session);
+CREATE TABLE IF NOT EXISTS logger_samples(import_id INTEGER, seq INTEGER, t_src REAL, value REAL);
+CREATE INDEX IF NOT EXISTS logger_seq ON logger_samples(import_id, seq);
+CREATE INDEX IF NOT EXISTS logger_t ON logger_samples(import_id, t_src);
 """
 PREFIX = {"sessions": "S", "detections": "DET", "evidence": "EV", "investigations": "INV",
-          "maintenance": "MNT", "reminders": "REM"}
+          "maintenance": "MNT", "reminders": "REM", "imports": "IMP"}
 JSON_COLS = {"capabilities", "summary", "data", "doc", "resolution"}
 
 SIM_VEHICLE = "sim-ranger"
@@ -56,8 +66,9 @@ def public_id(table: str, n: int) -> str:
 def parse_id(table: str, value: str | int) -> int:
     if isinstance(value, int):
         return value
-    prefix, _, num = value.rpartition("-")
-    if prefix not in ("", PREFIX[table]) or not num.isdigit() or len(num) > 12:
+    prefix, dash, num = value.rpartition("-")
+    if prefix not in ("", PREFIX[table]) or (dash and not prefix) or not (num.isascii() and num.isdigit()) \
+            or len(num) > 12:
         raise KeyError(f"{value!r} is not a {table} id")
     return int(num)
 
@@ -112,6 +123,18 @@ class Store:
         sql = f"UPDATE {table} SET {','.join(f'{c}=?' for c in cols)} WHERE {key}=?"
         self.run(sql, *vals, n)
 
+    @contextmanager
+    def transaction(self):
+        """All-or-nothing writes on the shared connection. Do not call run/insert/audit inside: they commit."""
+        with self.lock:
+            self.db.execute("BEGIN IMMEDIATE")
+            try:
+                yield self.db
+            except BaseException:
+                self.db.rollback()
+                raise
+            self.db.commit()
+
     def write_batch(self, session: int, samples: list, frames: list) -> None:
         with self.lock:
             self.db.executemany("INSERT INTO samples VALUES(?,?,?,?)", [(session, *s) for s in samples])
@@ -142,8 +165,10 @@ class Store:
     def delete_session(self, n: int) -> None:
         """Delete a session and everything measured in it. Investigations keep their own text."""
         with self.lock:
-            for table, col in (("samples", "session"), ("frames", "session"), ("events", "session"),
-                               ("evidence", "session"), ("detections", "session"), ("sessions", "n")):
+            self.db.execute("DELETE FROM logger_samples WHERE import_id IN (SELECT n FROM imports WHERE session=?)", (n,))
+            for table, col in (("imports", "session"), ("samples", "session"), ("frames", "session"),
+                               ("events", "session"), ("evidence", "session"), ("detections", "session"),
+                               ("sessions", "n")):
                 self.db.execute(f"DELETE FROM {table} WHERE {col}=?", (n,))
             # drop investigations that no longer have any detection behind them
             self.db.execute("DELETE FROM investigations WHERE resolution IS NULL AND n NOT IN "

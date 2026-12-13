@@ -24,6 +24,8 @@ class _Strict(BaseModel):
 def _known(name: str | None) -> str | None:
     if name is not None and name not in SIGNALS:
         raise ValueError(f"unknown signal {name!r}")
+    if name is not None and SIGNALS[name].external:
+        raise ValueError(f"{name!r} is imported from an external logger; rules cannot use it")
     return name
 
 

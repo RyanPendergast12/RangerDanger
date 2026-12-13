@@ -61,7 +61,7 @@ def build_tools(store: Store) -> list[Callable[..., Any]]:
         """Newest value of each signal with unit, age, validity and support status."""
         return q.latest(vehicle_id)
 
-    def query_historical_telemetry(session_id: str, signals: list[str], start_s: float = 0, end_s: float = 1e9,
+    def query_historical_telemetry(session_id: str, signals: list[str], start_s: float = -1e9, end_s: float = 1e9,
                                    max_points: int = 100) -> dict[str, Any]:
         """Samples for named signals in one session. Downsampling keeps minima and maxima."""
         return q.telemetry(session_id, signals[:8], start_s, end_s, max(10, min(max_points, 1000)))
@@ -69,6 +69,10 @@ def build_tools(store: Store) -> list[Callable[..., Any]]:
     def get_telemetry_statistics(session_id: str, signal: str) -> dict[str, Any]:
         """Minimum, maximum, mean, deviation and percentiles of one signal in one session."""
         return q.statistics(session_id, signal)
+
+    def list_logger_imports(session_id: str) -> list[dict[str, Any]]:
+        """Provenance of external logger recordings attached to a session (no samples). Read-only."""
+        return q.imports(session_id)
 
     def list_signals() -> list[dict[str, Any]]:
         """Every signal RangerDanger understands, with unit, source and range."""
@@ -170,7 +174,7 @@ def build_tools(store: Store) -> list[Callable[..., Any]]:
 _NAMES = {
     "get_vehicle_profile", "list_vehicles", "get_adapter_status", "get_connection_status", "list_supported_pids",
     "get_vehicle_capabilities", "list_vehicle_modules", "get_module_capabilities", "get_latest_telemetry",
-    "query_historical_telemetry", "get_telemetry_statistics", "list_signals", "get_diagnostic_codes",
+    "query_historical_telemetry", "get_telemetry_statistics", "list_logger_imports", "list_signals", "get_diagnostic_codes",
     "get_freeze_frame", "get_emissions_readiness", "list_sessions", "get_session_summary", "compare_sessions",
     "search_recorded_events", "list_active_detections", "get_detection_details", "list_detection_rules",
     "evaluate_rule_against_recording", "list_investigations", "get_investigation", "get_investigation_evidence",

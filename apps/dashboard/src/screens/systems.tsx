@@ -2,6 +2,7 @@ import type { ReactNode } from "react";
 import { useApi, type Capabilities, type Codes, type Detection, type Readiness, type Telemetry } from "../api";
 import { Chart, type Line } from "../chart";
 import { useApp, useUnits, words } from "../context";
+import { VoltageSources } from "../logger";
 import { Freshness, readingNote, SignalBar, useReadings } from "../gauges";
 import { DetectionTable, Load, NoSessions, Notice, Page, Panel, SessionLink, SupportTag, Table, Tag, When } from "../ui";
 
@@ -44,7 +45,12 @@ export const Electrical = () => <SystemPage system={{
   categories: ["electrical", "communication"], bars: ["adapter_voltage"], signals: ["adapter_voltage", "module_voltage", "latency_ms"],
   plots: [{ title: "Adapter voltage (OBD pin 16)", unit: "V", names: [["adapter_voltage", "OBD pin 16"]] }, { title: "Response latency", unit: "ms", names: [["latency_ms", "Latency"]] }],
   note: <>This is not battery terminal voltage. Wiring between the battery and the OBD port drops some of it, and about one sample per second misses the true cranking minimum.
-    Check the battery with a multimeter before buying parts. <a href="#/ghosts">Compare startups in ghost hunter</a>.</> }} />;
+    Check the battery with a multimeter before buying parts. <a href="#/ghosts">Compare startups in ghost hunter</a>.</> }}><VoltageSection /></SystemPage>;
+
+function VoltageSection() {
+  const { session } = useReadings();
+  return session ? <Panel title="Voltage from three sources" aside={`Session ${session}`}><VoltageSources session={session} /></Panel> : null;
+}
 
 export const Engine = () => <SystemPage system={{
   title: "Engine health", lead: "Air, fuel, temperature and idle behaviour from the engine computer.",

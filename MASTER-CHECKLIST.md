@@ -20,6 +20,7 @@ Updated 2026-12-12. **Tested** means an automated test or a recorded run covers 
 | Engine | Ford Mode $22 data, ABS, airbag, 4WD and cluster modules | Not started | excluded from this release on purpose |
 | Telemetry | Source, unit, time, freshness, validity and support for every signal | Tested | /latest |
 | Telemetry | Recording, export, min/max-preserving downsampling | Tested | test_services |
+| Telemetry | Import of a fast external voltage recording (PicoScope-style CSV), manual alignment, provenance, atomic and duplicate-safe | Tested | test_logger_import, synthetic traces only; no real PicoScope file seen (docs/research/PICOSCOPE-CSV-FORMATS.md); no cranking rule |
 | Detection | 42 rules with sources, false positives and tests | Tested | test_rules proves each one is exercised |
 | Detection | Windows, rate, correlation, baseline, recurrence, suppression, stale data | Tested | test_rules |
 | Detection | 150 or more rules | Not started | grows with real data |
@@ -35,6 +36,7 @@ Updated 2026-12-12. **Tested** means an automated test or a recorded run covers 
 | Privacy | Retention, export, deletion, audit log, backup | Tested | earlier backups are not deleted |
 | Scripts | setup, doctor, demo, live, mcp, test, backup, restore, stop | Tested | test_scripts and manual runs; start-live needs an adapter |
 | Dashboard | All 21 screens on the real API, desktop and phone | Tested | 15 browser tests; screenshots in assets |
+| Dashboard | External logger voltage beside adapter and module voltage, with provenance and point budget | Tested | browser tests on the synthetic demo; the module line is proven only with mocked responses because the simulator records no module voltage |
 | Dashboard | Screen reader and Vite dev proxy | Implemented | not tried |
 | Dashboard | Connecting an adapter from the Hardware manager | Hardware validation pending | only the empty state was checked |
 | CI | Windows and Linux, dashboard, audits, secret scan | Tested | all six jobs passed on pull request 1 |

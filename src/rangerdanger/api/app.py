@@ -257,9 +257,13 @@ def create_app(store: Store | None = None) -> FastAPI:
         return {"deleted": sid}
 
     @app.get("/api/sessions/{sid}/telemetry")
-    def telemetry(sid: str, signals: str, start: float = 0, end: float = 1e9,
+    def telemetry(sid: str, signals: str, start: float = -1e9, end: float = 1e9,
                   points: Annotated[int, Query(ge=10, le=20000)] = 800):
         return q.telemetry(sid, [s for s in signals.split(",") if s][:32], start, end, points)
+
+    @app.get("/api/sessions/{sid}/imports")
+    def imports(sid: str):
+        return q.imports(sid)
 
     @app.get("/api/sessions/{sid}/quality")
     def quality(sid: str):
@@ -276,7 +280,7 @@ def create_app(store: Store | None = None) -> FastAPI:
         rows = store.rows("SELECT t, signal, value FROM samples WHERE session=? ORDER BY t", parse_id("sessions", sid))
         head = {"Content-Disposition": f'attachment; filename="{sid}.{fmt}"'}
         if fmt == "json":
-            return Response(json.dumps({"session": s, "samples": rows}), media_type="application/json", headers=head)
+            return Response(json.dumps({"session": s, "samples": rows, "logger_imports": q.imports(sid)}), media_type="application/json", headers=head)
         buf = io.StringIO()
         w = csv.writer(buf)
         w.writerow(["t_s", "signal", "value", "unit", "synthetic"])
