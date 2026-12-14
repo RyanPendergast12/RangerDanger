@@ -622,8 +622,9 @@ class Queries:
                 "SELECT data FROM events WHERE session=? AND kind='adapter_quirk' ORDER BY t LIMIT 20",
                 parse_id("sessions", lat["session"]))]
         imports = []
-        for s in self.s.rows("SELECT n FROM sessions WHERE vehicle_id=? ORDER BY started_at DESC, n DESC LIMIT 5",
-                             vehicle_id):
+        # every session with a logger recording, newest first (a demo recording may sit in an older session)
+        for s in self.s.rows("SELECT DISTINCT s.n FROM sessions s JOIN imports i ON i.session=s.n WHERE s.vehicle_id=? "
+                             "ORDER BY s.started_at DESC, s.n DESC LIMIT 5", vehicle_id):
             imports += self._import_labels(public_id("sessions", s["n"]))
         labels = ["SYNTHETIC: simulator data, not a truck." if v["synthetic"] else
                   "REAL vehicle record, recorded through an adapter. Nothing has been verified on a real truck by this project.",

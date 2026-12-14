@@ -14,6 +14,21 @@ from .protocol.signals import SIGNALS
 from .queries import Queries
 from .store import REAL_VEHICLE, Store, parse_id
 
+OWNER_KEYS = {"owner_reported", "owner_reported_label", "owner_context"}  # content of the owner's local file
+
+
+def scrub_owner(value, _depth: int = 0):
+    """Remove the owner's local-file content from a tool result: OWNER_KEYS in any dict and any list item whose `key`
+    starts with "owner:" (the vehicle record). Walks nested dicts, lists and tuples."""
+    if _depth > 30:
+        return None
+    if isinstance(value, dict):
+        return {k: scrub_owner(v, _depth + 1) for k, v in value.items() if k not in OWNER_KEYS}
+    if isinstance(value, (list, tuple)):
+        return [scrub_owner(v, _depth + 1) for v in value
+                if not (isinstance(v, dict) and str(v.get("key", "")).startswith("owner:"))]
+    return value
+
 
 def build_tools(store: Store) -> list[Callable[..., Any]]:
     q = Queries(store)

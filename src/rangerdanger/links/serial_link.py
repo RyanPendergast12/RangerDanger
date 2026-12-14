@@ -15,9 +15,10 @@ from ..adapters import clean
 from ..safety import LinkError, check
 
 BAUD_RATES = (115200, 38400, 9600)
-# Limits, all wall-clock: echo wait 1 s, probe echo wait 0.5 s, probe reply 2.5 s, 8192 bytes without a prompt.
+# Limits, all wall-clock: echo wait 1 s, probe reply 2.5 s, 8192 bytes without a prompt.
 ECHO_WAIT_S = 1.0
-PROBE_ECHO_WAIT_S = 0.5
+NO_ECHO = ("No echo from the adapter. Unplug it for 10 seconds, plug it back in, and try again; another program "
+           "such as FORScan may have left its settings changed.")
 # What an adapter prints after ATZ. Clones and vendors differ, so a few names are accepted.
 BANNERS = ("ELM", "VLINKER", "STN", "OBDLINK")
 # Name hints only; a port is never opened until the user picks it.
@@ -63,7 +64,7 @@ class SerialLink:
     def __init__(self, port: str, baud: int | None = None) -> None:
         self.description = port
         self._ser = None
-        errors = []
+        errors, no_echo = [], False
         for rate in (baud,) if baud else BAUD_RATES:
             try:
                 self._ser = serial.Serial(port, rate, timeout=0.05, write_timeout=2, exclusive=True)
@@ -80,43 +81,48 @@ class SerialLink:
                         return
                 errors.append(f"{rate}: no ELM327-style answer")
             except (LinkError, OSError) as exc:
+                no_echo = no_echo or getattr(exc, "quirk", "") == "no_echo"
                 errors.append(f"{rate}: {exc}")
             self.close()
+        if no_echo:  # the adapter does not echo: nothing may be sent, not even the carriage return of ATZ
+            raise _error(NO_ECHO, "no_adapter")
         raise _error(f"No adapter answered on {port}. Check that it is plugged in and its light is on, and that "
                      f"no other program is using it. Details: {'; '.join(errors)}", "no_adapter")
 
     def _probe(self) -> str:
-        """Reset the adapter. Echo may be off, so this one command is unverified; no shortened ATZ is a request."""
+        """Reset the adapter. Its echo is verified like any request: a stub left in the adapter's line buffer by an
+        aborted request must never be completed by a carriage return we cannot show was meant for ATZ."""
         try:
-            return self._run("ATZ", 2.5, verify=False)
-        except LinkError:
-            if self._ser is None:
-                raise
-            return ""
+            return self._run("ATZ", 2.5)
+        except LinkError as exc:
+            if getattr(exc, "quirk", "") == "timeout" and self._ser is not None:
+                return ""  # it echoed, so the carriage return was ours; it just did not answer
+            raise
 
     def exchange(self, command: str, timeout: float) -> str:
         cmd = check(command)
         try:
-            return self._run(cmd, timeout, verify=True)
+            return self._run(cmd, timeout)
         except OSError:  # whatever went wrong, the exchange is over: close so no half-sent request can linger
             self.close()
             raise
 
-    def _await_echo(self, command: str, wait: float = ECHO_WAIT_S) -> bytes:
-        echo, deadline = b"", time.monotonic() + wait
+    def _await_echo(self, command: str) -> bytes:
+        echo, deadline = b"", time.monotonic() + ECHO_WAIT_S
         while len(echo) < len(command) and time.monotonic() < deadline:
             echo += self._ser.read(len(command) - len(echo))
         return echo
 
-    def _run(self, command: str, timeout: float, verify: bool) -> str:
+    def _run(self, command: str, timeout: float) -> str:
         if self._ser is None:
             raise _error("The adapter port is closed.", "port_closed")
         try:
             self._ser.reset_input_buffer()
             self._ser.write(command.encode("ascii"))
-            echo = self._await_echo(command, ECHO_WAIT_S if verify else PROBE_ECHO_WAIT_S)
-            # Verified requests need an exact echo. The probe may find echo off (empty), but wrong text is never released.
-            if echo != command.encode("ascii") and (verify or echo):
+            echo = self._await_echo(command)
+            if not echo and command == "ATZ":
+                raise _error(NO_ECHO, "no_echo")
+            if echo != command.encode("ascii"):  # exact echo or nothing is released
                 raise _error(f"The adapter did not repeat {command} back correctly ({len(echo)} of {len(command)} "
                              "characters), so nothing was sent to the truck. Reconnecting.", "echo_mismatch")
             self._ser.write(b"\r")

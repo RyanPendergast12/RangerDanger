@@ -1,5 +1,7 @@
 # Hardware buying guide
 
+> **Update 2026-12-14.** The owner bought a **Vgate vLinker FS USB**, not the OBDLink EX recommended below. Its J1850 PWM support is probable (firmware changelog) but unconfirmed on a real bus: see [research/VGATE-VLINKER-FS-USB.md](research/VGATE-VLINKER-FS-USB.md) and [FIRST-CONNECTION.md](FIRST-CONNECTION.md). The OBDLink advice below stays as the researched alternative if the vLinker fails the protocol check.
+
 ## Buy this
 
 **OBDLink EX (USB), $69.95, from [obdlink.com](https://www.obdlink.com/products/obdlink-ex/).** In stock with free US shipping when checked on 2026-12-11.

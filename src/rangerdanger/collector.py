@@ -41,6 +41,7 @@ QUIRK_TEXT = {
     "no_vehicle_power": "The adapter sees almost no voltage from the truck.",
     "invalid_value": "A reply decoded to an impossible value and was dropped.",
     "no_pwm": "The adapter did not accept J1850 PWM. It cannot be used on this truck.",
+    "no_echo": "The adapter does not echo what it is sent, so nothing was sent. Unplug it for 10 s and retry.",
     "echo_mismatch": "The adapter's echo was missing or wrong; the request was not sent. Reconnecting.",
     "timeout": "The adapter stopped answering. Reconnecting.",
     "link_lost": "Contact with the adapter was lost. Reconnecting.",
@@ -171,6 +172,13 @@ class Collector:
         self.sink.event(self.clock.now(), "adapter_identity", who)  # also kept when the connection later fails
         self._set_protocol()  # J1850 PWM first; "try" does not write the adapter EEPROM
         self.protocol = "1"
+        # Asked before the first Mode 01 request: an "A" prefix (automatic mode) is visible without putting anything
+        # on the truck's bus, whereas the first request from an auto-mode adapter would start a search.
+        number = self._ask("ATDPN").strip().upper()
+        if number.startswith("A"):  # "A1" means automatic mode, not the forced protocol 1
+            self._quirk("auto_protocol", "ATDPN")
+            raise _terminal("The adapter reports automatic protocol mode, which is never allowed here. Stopped "
+                            "without sending more requests.", "adapter_unsafe", "auto_protocol", "ATDPN")
         try:
             self._obd("0100", 10)
         except obd.ProtocolError as exc:
@@ -181,11 +189,6 @@ class Collector:
             # No automatic protocol search: it would transmit on the airbag/ABS line and the cluster's CAN bus.
             raise _failure(f"the truck did not answer on J1850 PWM ({exc}); check that the key is ON",
                            exc.kind, "0100") from None
-        number = self._ask("ATDPN").strip().upper()
-        if number.startswith("A"):  # "A1" means automatic mode, not the forced protocol 1
-            self._quirk("auto_protocol", "ATDPN")
-            raise _terminal("The adapter reports automatic protocol mode, which is never allowed here. Stopped "
-                            "without sending more requests.", "adapter_unsafe", "auto_protocol", "ATDPN")
         protocol_name = _clean(self._ask("ATDP"))
         if number and number[0] != "1":  # anything but J1850 PWM (protocol 1) is the gating failure
             self._quirk("wrong_protocol", "ATDPN")

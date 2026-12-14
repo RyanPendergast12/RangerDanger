@@ -43,7 +43,7 @@ Why it matters for the app: a limited-slip axle needs friction modifier on a ful
 
 ### 1.3 Paint code E4
 
-TRS paint list: E4 = "Vermilion Red" (COMMUNITY-REPORTED). The owner calls the truck red, which is consistent. No Ford paint table was found in the owner guide.
+TRS paint list: E4 = "Vermilion Red" (COMMUNITY-REPORTED). No Ford paint table was found in the owner guide.
 
 ### 1.4 VIN position 8 = U (3.0L gasoline)
 
@@ -60,10 +60,10 @@ vPIC decodes patterns, not built combinations. Trim (Edge) is not carried in the
 
 ### 1.5 Engine family and EVAP family codes
 
-| Code (OWNER-REPORTED) | Reading | Class |
+| Label code format (the owner's actual values are kept in the local overlay file) | Reading | Class |
 |---|---|---|
-| Engine family 4FMXT03.02KA | 12 characters. Position 1 "4" = model year 2004 (EPA table). Positions 6-9 "03.0" = 3.0 L displacement (EPA format). Position 5 "T" is the light-duty-truck sector code in the older EPA format (the Jan 2025 snapshot shows V for light-duty cars; the Nov 2026 page uses J for the merged sector). Positions 2-4 "FMX" would be the manufacturer code; the EPA page that maps it was not read. Positions 10-12 "2KA" are free manufacturer characters | AUTHORITATIVE-RESEARCH for format; Ford = FMX UNVERIFIED |
-| EVAP family 4FMXR0165GBL | The same pages do not cover this layout. Left undecoded | UNVERIFIED |
+| Engine family code (12-character EPA format) | 12 characters. Position 1 "4" = model year 2004 (EPA table). Positions 6-9 "03.0" = 3.0 L displacement (EPA format). Position 5 "T" is the light-duty-truck sector code in the older EPA format (the Jan 2025 snapshot shows V for light-duty cars; the Nov 2026 page uses J for the merged sector). Positions 2-4 "FMX" would be the manufacturer code; the EPA page that maps it was not read. Positions 10-12 "2KA" are free manufacturer characters | AUTHORITATIVE-RESEARCH for format; Ford = FMX UNVERIFIED |
+| EVAP family code | The same pages do not cover this layout. Left undecoded | UNVERIFIED |
 | Tier 2 Bin 9 / California ULEV, OBD-II, TWC, HO2S, SFI | Owner-reported label text. No independent source checked. A search of EPA/CARB for the exact strings found nothing. The label is the evidence | OWNER-REPORTED |
 
 ## 2. 3.0L Vulcan V6 engine facts

@@ -11,7 +11,7 @@ files (rules, playbooks, knowledge cards). The built-in assistant may request on
 
 ## What they can never do
 Reach the adapter, the serial port or `GuardedTransport`; clear codes; start a live session; write the database. `ai/`,
-`mcp_server/` and `tools.py` do not import `links`, `serial`, `safety`, `collector` or `adapters`. The only MCP tools that write are
+`mcp_server/` and `tools.py` do not import `links` or `serial`. They reach `safety`, `collector` and `adapters` only through shared modules such as the pipeline, and no tool calls into them (checked by import scan and a subprocess test). The only MCP tools that write are
 `sim_generate_fault_session` and `sim_replay_session`, which record synthetic sessions on `sim-ranger`; there are no local-note tools.
 
 ## Evidence labelling
@@ -25,7 +25,11 @@ confirmed, and scores are not probabilities. Every answer carries `caution`, `di
 ## Unsafe advice filter
 Model output is checked (`is_unsafe`) and removed when it advises clearing codes, bypassing or disabling emissions, airbag, battery or
 safety interlocks, working under the hood with the engine running or cranking, buying or replacing parts as a sure fix, or claims a
-confirmed cause. It is a safety net, not a guarantee; wording that warns against these is allowed.
+confirmed cause. It is a safety net, not a guarantee. Text is first normalised (NFKC, invisible characters removed). A warning
+such as "never" or "do not" exempts a match only when it is in the same clause, within 3 words before it, and is not itself
+negated ("don't hesitate to clear the codes" is still caught). It is regex-based: spaced-out letters, paraphrases and advice it
+has no pattern for can pass, so the playbook's fixed safety text is always shown beside an AI answer and the cited evidence must
+be opened before acting.
 
 ## How injection is contained
 Text from the adapter, device labels, fill-up notes, import file names, owner file, notes and knowledge cards is data. It is placed
@@ -35,7 +39,16 @@ refuses unknown names, malformed calls and over-long arguments, so injected text
 ## Owner overlay
 The owner's local file is sent to a model only when the AI address is loopback; tool results are scrubbed of it otherwise.
 `GET /api/investigations/{id}`, `/api/vehicles/{id}/guided/electrical` and `?include_private=true` reports can contain it: the API binds to
-127.0.0.1 and refuses other hosts and origins, so keep it that way. Over MCP, a cloud client sees what its tools return.
+127.0.0.1 and refuses other hosts and origins, so keep it that way.
+
+**MCP removes it by default.** Every MCP tool result is scrubbed of the owner file (the `owner:*` items of the vehicle record,
+`owner_context`, `owner_reported`), because a cloud client such as Claude Desktop or Claude Code passes tool results to a remote model.
+Set `RANGERDANGER_MCP_PRIVATE=1` to restore them, only if your MCP client is a local model. Maintenance notes, fill-up notes and
+logger file names are not part of the owner file and are still returned.
+
+## Read-only enforcement
+Read-only is proved by tests (a write-denying SQLite authorizer over every tool, import scans) and not enforced by a separate
+read-only database connection. The MCP and assistant tools share the app's connection; a separate `mode=ro` connection was not added.
 
 ## Testing with mocks
 `tests/test_ai_safety.py` (read-only proof with a write-denying SQLite authorizer, import checks, an obedient hostile fake model,

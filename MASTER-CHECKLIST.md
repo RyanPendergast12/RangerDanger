@@ -1,6 +1,6 @@
 # Master checklist
 
-Updated 2026-12-12. **Tested** means an automated test or a recorded run covers it, against the simulator only.
+Updated 2026-12-14. **Tested** means an automated test or a recorded run covers it, against the simulator only.
 **Implemented** means it exists but nothing proves it yet. Nothing is validated on a truck.
 
 | Area | Requirement | Status | Evidence or gap |
@@ -40,5 +40,12 @@ Updated 2026-12-12. **Tested** means an automated test or a recorded run covers 
 | Dashboard | Screen reader and Vite dev proxy | Implemented | not tried |
 | Dashboard | Connecting an adapter from the Hardware manager | Hardware validation pending | only the empty state was checked |
 | CI | Windows and Linux, dashboard, audits, secret scan | Tested | all six jobs passed on pull request 1 |
-| Hardware | First connection to the truck | Hardware validation pending | adapter not bought |
+| Hardware | First connection to the truck | Hardware validation pending | adapter (Vgate vLinker FS USB) bought, not arrived; guide: docs/FIRST-CONNECTION.md |
+| Hardware | Vgate vLinker FS USB profile (identity from banner, firmware reported only if readable) | Tested | fake adapter only; J1850 PWM support unconfirmed on a real bus |
+| Safety | Adapter quirks: SEARCHING, BUS INIT, auto protocol, port contention, USB loss, echo faults, flapping reconnects | Tested | 50 quirks in a fake ELM327; real adapter behaviour unverified |
+| Onboarding | 15-step read-only connection wizard (API and dashboard) | Tested | simulation and mocked blocked cases; never run on hardware |
+| Vehicle | Vehicle record with evidence classes and an optional local owner overlay (VIN-like text refused) | Tested | public profile is owner-reported, nothing measured |
+| Fuel | Fill-up log, full-tank economy, spend decomposition | Tested | 44 tests, 12 mutants killed; synthetic data only; no OBD fuel-rate data used |
+| Investigation | Differential playbooks (electrical, fuel expenditure) and read-only guided checks | Tested | thresholds marked judgement where unsourced; no verdicts |
+| AI | Evidence classes in retrieval, advice filter, tool-call caps, MCP owner scrub, 8087 test guard | Tested | mocks only; live local-model inference not used; filter is a net, not a guarantee |
 | Packaging | Installer or signed release | Not started | |

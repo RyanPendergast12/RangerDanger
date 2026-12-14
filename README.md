@@ -37,7 +37,7 @@ progress. Stop it with `scripts\stop.ps1`. Details are in [docs/INSTALL.md](docs
 
 ## Connecting a truck
 
-Read the [hardware guide](docs/HARDWARE-BUYING-GUIDE.md) first. Then, parked and outdoors:
+Read the [hardware guide](docs/HARDWARE-BUYING-GUIDE.md) and the [first-connection guide](docs/FIRST-CONNECTION.md) first. Then, parked and outdoors:
 
 ```powershell
 scripts\doctor.ps1                 # lists COM ports

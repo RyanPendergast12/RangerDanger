@@ -255,5 +255,21 @@ notes: [free text]
 
 Rules for the overlay: no VIN, masked or not (17-character VIN-like strings must be refused at load); no spending figures
 (fill-ups live in the database); nothing here feeds a detection rule; assistant and report output labels everything from this
-file `OWNER-REPORTED`. A missing file is normal and means "no owner context". The loader that reads it is not written yet:
-the contract is above (`yaml.safe_load`, unknown keys ignored, VIN-like strings refused, result exposed read-only next to `profile_data`).
+file `OWNER-REPORTED`. A missing file is normal and means "no owner context". The loader is `src/rangerdanger/vehicle_record.py` (`yaml.safe_load`, unknown keys ignored, VIN-like strings refused,
+result exposed read-only through `GET /api/vehicles/{id}/record`). Owner-specific label values (engine and EVAP family codes,
+build month, paint, axle and transmission codes of this truck) belong in this file, not in public documents.
+
+Loader behaviour (`src/rangerdanger/vehicle_record.py`):
+
+- The file is read up to 64 KiB and parsed with a `yaml.SafeLoader` subclass that refuses aliases, anchors, explicit tags and merge
+  keys, and caps the document at 5000 nodes and 12 levels of nesting. Any loader failure (including `RecursionError`, `MemoryError`
+  or an oversize integer) gives status `refused` with a plain message. The loader never raises, so the record, the wizard,
+  investigations and the AI context keep working.
+- VIN refusal. Text is first normalised with NFKC (full-width digits become ASCII) and format and control characters (zero-width,
+  soft hyphen, bidi) are removed. The file is refused if the raw text, any parsed value, neighbouring list items or mapping values
+  joined together, or the cleaned result holds a 17-character window of the VIN alphabet (no I, O, Q) with at least one digit AND
+  one letter. That includes a VIN inside a longer token. Text spaced out or grouped with single spaces, hyphens, dots or underscores
+  is collapsed and checked too, with an extra shape test (the last four characters are digits); words of four or more letters end a
+  run, to keep ordinary notes loadable. A 17-character string of only letters, or only digits, is NOT treated as a VIN. Some unusual
+  notes may be refused by mistake; the message asks the owner to reword them. Neither the message nor any log repeats the text.
+- The `evidence:` values written in the file are ignored: everything from it is `OWNER-REPORTED`.

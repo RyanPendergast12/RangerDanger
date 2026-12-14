@@ -83,7 +83,7 @@ def test_malformed_oversize_and_wrong_shape_are_refused(data):
 
 
 def test_hostile_text_is_stripped_and_capped(data):
-    data.write_text("notes: ['a\\u202eb\\x1b[31m" + "z" * 900 + "']\nbattery: {model: \"m\\u200f\\x07x\", rated_cca: 99999}\n",
+    data.write_text("notes: ['a\\u202eb\\x1b[m" + "z" * 900 + "']\nbattery: {model: \"m\\u200f\\x07x\", rated_cca: 99999}\n",
                     encoding="utf-8")
     d = vehicle_record.load_overlay()["data"]
     assert all(c.isprintable() for n in d["notes"] for c in n) and len(d["notes"][0]) <= 300
@@ -169,3 +169,106 @@ def test_owner_battery_reaches_the_investigation_context_and_the_local_assistant
     assert MARK not in Assistant(store).context(REAL_VEHICLE, None, "battery", 16000)[0]  # never to a remote model
     sim, _ = Assistant(store).context(SIM_VEHICLE, None, "battery", 16000)
     assert MARK not in sim
+
+
+# ---------------------------------------------------------------- review round: VIN bypasses and hostile YAML
+import threading
+import time
+
+FAKE = "1FTYR44U54PA12345"  # a made-up 17-character pattern
+FULLWIDTH = FAKE.translate(str.maketrans("0123456789ABCDEFGHJKLMNPRSTUVWXYZ", "０１２３４５６７８９ＡＢＣＤＥＦＧＨＪＫＬＭＮＰＲＳＴＵＶＷＸＹＺ"))
+BYPASS = {
+    "plain": f"notes:\n  - '{FAKE}'\n",
+    "zwsp": f"notes:\n  - 'vin {FAKE[:8]}\u200b{FAKE[8:]}'\n",
+    "soft_hyphen": f"notes:\n  - 'v {FAKE[:8]}\u00ad{FAKE[8:]}'\n",
+    "bidi": f"notes:\n  - '{FAKE[:5]}\u202e{FAKE[5:]}'\n",
+    "longer_token": f"notes:\n  - 'v X{FAKE}'\n",
+    "longer_token_after": f"notes:\n  - '{FAKE}99'\n",
+    "fullwidth": f"notes:\n  - 'v {FULLWIDTH}'\n",
+    "spaces": "notes:\n  - 'v " + " ".join(FAKE) + "'\n",
+    "hyphens": "notes:\n  - '" + "-".join(FAKE) + "'\n",
+    "dots": "notes:\n  - '" + ".".join(FAKE) + "'\n",
+    "groups": f"notes:\n  - '{FAKE[:5]} {FAKE[5:9]} {FAKE[9:]}'\n",
+    "split_list": f"notes:\n  - '{FAKE[:9]}'\n  - '{FAKE[9:]}'\n",
+    "split_three": f"notes:\n  - '{FAKE[:6]}'\n  - '{FAKE[6:12]}'\n  - '{FAKE[12:]}'\n",
+    "split_values": f"battery:\n  model: '{FAKE[:9]}'\n  health: '{FAKE[9:]}'\n",
+    "comment_spaced": "# " + " ".join(FAKE) + "\nschema: 1\n",
+    "in_comment_zwsp": f"# {FAKE[:8]}\u200b{FAKE[8:]}\nschema: 1\n",
+    "escaped": 'notes:\n  - "\\u0031FTYR44U54PA12345"\n',
+}
+
+
+@pytest.mark.parametrize("name", BYPASS)
+def test_every_vin_bypass_is_refused_without_echo(data, name):
+    data.write_text(BYPASS[name], encoding="utf-8")
+    o = vehicle_record.load_overlay()
+    assert o["status"] == "refused" and not o["data"], name
+    assert "VIN" in o["message"] and FAKE[:6] not in o["message"]
+
+
+def test_ordinary_notes_are_not_mistaken_for_a_vin(data):
+    data.write_text("notes:\n  - 'Replaced battery 2021, no crank twice'\n  - 'Oil change 2026-12-14 at 123456 km'\n"
+                    "  - 'ford ranger 2004 4x4 edge 3.0 liter v6'\n  - 12345678901234567\nbattery: {model: 'Group 65 650 CCA'}\n",
+                    encoding="utf-8")
+    assert vehicle_record.load_overlay()["status"] == "loaded"
+
+
+def _fast(path):
+    out = {}
+
+    def go():
+        t = time.time()
+        try:
+            out["r"] = vehicle_record.load_overlay(path)
+        except BaseException as exc:  # noqa: BLE001 - the test wants to see any escape
+            out["exc"] = repr(exc)
+        out["t"] = time.time() - t
+    th = threading.Thread(target=go, daemon=True)
+    th.start()
+    th.join(5)
+    assert not th.is_alive(), "the loader is still running"
+    assert "exc" not in out, out["exc"]
+    assert out["t"] < 2
+    return out["r"]
+
+
+def _bomb():
+    lines = ["a0: &a0 [x,x,x,x,x,x,x,x,x,x]"]
+    lines += [f"a{i}: &a{i} [" + ",".join([f"*a{i - 1}"] * 10) + "]" for i in range(1, 10)]
+    return "\n".join(lines) + "\n"
+
+
+HOSTILE = {
+    "alias_bomb": _bomb(),
+    "deep_nesting": "x: " + "[" * 3000 + "]" * 3000 + "\n",
+    "deep_mapping": "".join(" " * i + "a:\n" for i in range(1500)) + " " * 1500 + "b: 1\n",
+    "deep_flow_mapping": "x: " + "{a: " * 1500 + "1" + "}" * 1500 + "\n",
+    "deep_but_legal_yaml": "x: " + "[" * 40 + "]" * 40 + "\n",
+    "many_nodes": "x: [" + ",".join(["1"] * 20000) + "]\n",
+    "huge_int": "x: " + "9" * 6000 + "\n",
+    "alias": "a: &x [1]\nb: *x\n",
+    "anchor_only": "a: &x [1]\n",
+    "merge_keys": "a: {b: 1}\nc:\n  <<: {b: 2}\n",
+    "python_tag": "x: !!python/object/apply:os.system ['echo hi']\n",
+    "custom_tag": "x: !thing 1\n",
+}
+
+
+@pytest.mark.parametrize("name", HOSTILE)
+def test_hostile_yaml_is_refused_fast_and_never_raises(data, name):
+    data.write_text(HOSTILE[name], encoding="utf-8")
+    o = _fast(data)
+    assert o["status"] == "refused" and not o["data"], name
+
+
+def test_a_refused_file_never_breaks_the_api(api, data):
+    data.write_text(HOSTILE["alias_bomb"], encoding="utf-8")
+    r = api.get(f"/api/vehicles/{REAL_VEHICLE}/record")
+    assert r.status_code == 200 and r.json()["overlay"]["status"] == "refused"
+    assert api.get("/api/wizard").status_code == 200
+    data.write_text(HOSTILE["deep_nesting"], encoding="utf-8")
+    assert api.get(f"/api/vehicles/{REAL_VEHICLE}/record").json()["overlay"]["status"] == "refused"
+    assert api.get("/api/wizard").json()["steps"][3]["evidence"]["overlay"] == "refused"
+    store = api.app.state.runner.store
+    assert Queries(store).owner_context(REAL_VEHICLE) is None
+    Assistant(store).context(REAL_VEHICLE, None, "battery", 16000)  # must not raise

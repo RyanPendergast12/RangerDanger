@@ -22,7 +22,7 @@ adapter as unproven for this truck. Do not discard the packaging and do not let 
 1. Install and test:
 
    ```powershell
-   cd C:\Users\Ryanp\Projects\RangerDanger
+   cd <the folder where you cloned RangerDanger>
    scripts\setup.ps1
    scripts\test.ps1 -EndToEnd
    scripts\doctor.ps1
@@ -124,7 +124,7 @@ being answered yet.
 
 ## E. Safe disconnect
 
-1. Turn the key **Off**. The session should end by itself within about a minute and the wizard shows the end reason.
+1. Turn the key **Off**. The session should end by itself within a few minutes (the software gives up after a bounded number of silent replies and reconnect attempts; worst case about 4.5 minutes in simulation) and the wizard shows the end reason.
 2. Run `scripts\stop.ps1` (it stops the server cleanly). Wait for it to finish.
 3. Only then unplug the adapter from the OBD port.
 4. Expected: a stored session you can open under **Recordings**. If the program crashed, the next start marks the
@@ -138,6 +138,7 @@ being answered yet.
 | No COM port at all | No driver, bad cable, or the adapter is not seated | Section B step 3. Try another USB port (avoid hubs first, though the research notes some computers needed one). |
 | `adapter_unsafe` / SEARCHING | The adapter started searching protocols, which this software refuses | Stop. Record exactly what the wizard says. This is a safety stop, not a crash. |
 | Protocol is not J1850 PWM | The adapter or the truck is not using the expected network | Stop. Keep the return window open. Do not try other protocols. |
+| "No echo from the adapter" | The adapter is not echoing what the software types, so nothing is sent (this protects the truck). Another tool such as FORScan may have switched echo off | Unplug the adapter for 10 seconds, plug it back in, close other programs, and start again. |
 | Unable to connect / no data | Key not On, connector not seated, or the adapter cannot reach this truck | Check the key and seating once. If still nothing, stop and report. |
 | Values marked STALE | The data stopped arriving | Check the cable. The end reason explains why. |
 | A battery voltage that looks low | The OBD port voltage is not the battery terminal | Do a manual battery check (see the electrical playbook). The adapter reading cannot diagnose corrosion or battery health. |

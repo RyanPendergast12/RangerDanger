@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import socket
 import sys
 import threading
@@ -59,6 +60,13 @@ def _logger(store: Store, a: argparse.Namespace) -> int:
     return 0
 
 
+def _valid_port(name: str) -> bool:
+    """COMn on Windows; /dev/tty* elsewhere. Anything else could be a path or a device the user did not mean."""
+    if sys.platform == "win32":
+        return re.fullmatch(r"COM\d{1,3}", name) is not None
+    return re.fullmatch(r"/dev/tty[A-Za-z0-9_.-]{1,30}", name) is not None
+
+
 def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(prog="rangerdanger", description="Read-only automotive intelligence platform")
     p.add_argument("--version", action="version", version=__version__)
@@ -67,6 +75,8 @@ def main(argv: list[str] | None = None) -> int:
     serve.add_argument("--demo", metavar="SCENARIO", nargs="?", const="intermittent_electrical",
                        help="also start a simulated session")
     serve.add_argument("--live", metavar="PORT", help="also connect to the adapter on this port")
+    serve.add_argument("--confirm-parked", action="store_true",
+                       help="required with --live: states that the truck is parked, outdoors or with the door open")
     serve.add_argument("--speed", type=float, default=1)
     serve.add_argument("--no-browser", action="store_true")
     sim = sub.add_parser("simulate", help="run a scenario as fast as possible and print its findings")
@@ -106,6 +116,14 @@ def main(argv: list[str] | None = None) -> int:
         mcp_main()
         return 0
 
+    if a.cmd == "serve" and a.live:  # checked before anything is opened or any server is started
+        if not a.confirm_parked:
+            print("--live needs --confirm-parked: the truck must be parked, in Park with the brake on, outdoors or "
+                  "with the garage door open. Nothing was started.", file=sys.stderr)
+            return 2
+        if not _valid_port(a.live):
+            print("--live needs a serial port name such as COM5. Nothing was started.", file=sys.stderr)
+            return 2
     if a.cmd == "serve" and _port_in_use():  # checked first: a second server would close the first one's session
         print(f"Port {config.PORT} is already in use. RangerDanger may already be running.", file=sys.stderr)
         return 3

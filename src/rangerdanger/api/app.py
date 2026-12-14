@@ -357,7 +357,9 @@ def create_app(store: Store | None = None) -> FastAPI:
     @app.post("/api/hardware/start")
     def live_start(body: LiveStart):
         try:
-            return {"session": runner.live(body.port, body.baud).id}
+            session = runner.live(body.port, body.baud)
+            store.event(session.n, 0.0, "parked_confirmed", {})  # the request cannot get here without confirm_parked
+            return {"session": session.id}
         except RuntimeError as exc:
             raise HTTPException(409, str(exc)) from exc
         except LinkError as exc:

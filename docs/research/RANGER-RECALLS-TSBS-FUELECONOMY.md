@@ -23,7 +23,7 @@ Dates are the NHTSA "report received" date. "Park it" is NHTSA's do-not-drive fl
 | 23V306 | 23S08 | Passenger inflator | 2023-04-28 | Expands and replaces 23V125; dealer inspects and reinstalls the inflator as needed | No | Applies only if the passenger inflator was replaced under an earlier recall |
 | 06E065, 09E025 | n/a | Aftermarket combination lamps (AJ Motorsport; DOPE, Inc.) | 2006, 2009 | Equipment recalls for aftermarket lamps lacking amber side reflectors | n/a | Not Ford vehicle recalls; relevant only if those lamps were fitted |
 
-Reading note: the inflator recalls cover Rangers built 2003-03-24 through 2006-05-04. A March 2004 build date sits inside that window, so this truck is within the build range (the owner's build month is OWNER-REPORTED). That does not prove the truck was included. Lookup by VIN is required. Two of these records carry the do-not-drive flag, which makes the lookup a safety priority.
+Reading note: the inflator recalls cover Rangers built 2003-03-24 through 2006-05-04. A 2004 Ranger built in March 2004 would sit inside that window; the owner's actual build month is kept in the local overlay file, not here. Being in the build range does not prove a truck was included. Lookup by VIN is required. Two of these records carry the do-not-drive flag, which makes the lookup a safety priority.
 
 How to check without leaving a record here: use Ford's owner recall page and NHTSA's VIN lookup (`nhtsa.gov/recalls`) in a browser, then record only "checked, date, result" in the repo's notes, never the VIN (CLAUDE.md invariant 8).
 

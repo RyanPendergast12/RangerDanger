@@ -11,7 +11,7 @@ test.beforeEach(async ({ page }) => {
 });
 test.afterEach(() => expect(problems).toEqual([]));
 const startSimulated = (page: Page) => page.addInitScript(() => { localStorage.vehicle ??= "sim-ranger"; });
-const banner = (page: Page) => page.getByText("SYNTHETIC", { exact: true });
+const banner = (page: Page) => page.locator("strong").filter({ hasText: /^SYNTHETIC$/ });
 
 type Step = { id: string; status: string; plain_english_detail: string; next_action: string | null; [k: string]: unknown };
 type Wiz = { steps: Step[]; session: unknown; adapter: unknown; vehicle_state: unknown; [k: string]: unknown };

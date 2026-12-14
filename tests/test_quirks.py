@@ -63,9 +63,9 @@ def run(monkeypatch, quirk, duration=120, sink_cls=Sink, **kw):
 OPEN = None  # no time limit: only the retry budget may end the session
 MATRIX = {
     "clean": (120, "completed", set(), True),
-    "late_echo": (120, "never_connected", {"echo_mismatch"}, False),
+    "late_echo": (120, "never_connected", {"no_adapter"}, False),
     "late_echo_inside_limit": (120, "completed", set(), True),
-    "missing_echo": (120, "never_connected", {"echo_mismatch"}, False),
+    "missing_echo": (120, "never_connected", {"no_adapter"}, False),
     "garbled_echo": (120, "never_connected", {"no_adapter"}, False),
     "chars_lost_from_request": (120, "completed", {"echo_mismatch"}, True),
     "searching_on_connect": (120, "adapter_unsafe", {"searching"}, False),
@@ -161,8 +161,9 @@ def test_unverified_echo_never_releases_a_request(monkeypatch, quirk):
 
 
 def test_missing_echo_aborts_that_request_without_a_carriage_return(monkeypatch):
-    fa = FakeAdapter("missing_echo").install(monkeypatch)
+    fa = FakeAdapter().install(monkeypatch)
     link = SerialLink("COM9", 38400)
+    fa.echo = "missing"  # the adapter stops echoing after the connection was made
     sent = len(fa.typed)
     with pytest.raises(LinkError, match="nothing was sent to the truck"):
         link.exchange("0100", 1)
@@ -171,8 +172,9 @@ def test_missing_echo_aborts_that_request_without_a_carriage_return(monkeypatch)
 
 
 def test_late_echo_beyond_the_wait_aborts_and_inside_it_runs(monkeypatch):
-    fa = FakeAdapter("late_echo").install(monkeypatch)
+    fa = FakeAdapter().install(monkeypatch)
     link = SerialLink("COM9", 38400)
+    fa.echo = "late"
     with pytest.raises(LinkError):
         link.exchange("0100", 1)
     assert fa.executed == ["ATZ"]
@@ -428,3 +430,85 @@ def test_no_quirk_widens_the_allowlist():
         "ATZ", "ATWS", "ATD", "ATI", "AT@1", "ATM0", "ATL0", "ATS0", "ATS1", "ATH1", "ATAT1", "ATAL",
         "ATTP1", "ATDP", "ATDPN", "ATRV", "ATPC", "ATST32", "ATST64", "STI", "STDI"})
     assert len(SIGNALS) > 20
+
+
+# ---------------------------------------------------------------- security review round: B1, N1
+
+class StubThenLostProbe(FakeAdapter):
+    """Drops '01' of the first 0104 (the stub '04' stays in the adapter's line buffer), then loses the whole next ATZ."""
+    stage = 0
+
+    def write(self, data):
+        text = data.decode("ascii")
+        if self.stage == 0 and text == "0104":
+            self.stage = 1
+            self.typed.append(bytes(data))
+            for ch in "04":
+                self._echo(ch, self.clock.now(), 0)
+                self.line += ch
+            return len(data)
+        if self.stage == 1 and text == "ATZ":
+            self.stage = 2
+            self.typed.append(bytes(data))
+            return len(data)  # every character lost: no echo, nothing in the buffer
+        return super().write(data)
+
+
+def test_a_stub_in_the_adapter_never_runs_when_the_probe_echo_is_empty(monkeypatch):
+    fa = StubThenLostProbe().install(monkeypatch)
+    sink = Sink(threading.Event())
+    Collector(lambda: GuardedTransport(SerialLink("COM9"), fa.clock), fa.clock, sink, sink.stop).run(60)
+    assert fa.stage == 2  # the scenario really happened
+    assert "04" not in fa.executed  # Mode 04 (clear codes) never ran
+    assert not [x for x in fa.executed if x.startswith("04")]
+
+
+@pytest.mark.parametrize("quirk", ["missing_echo", "late_echo"])
+def test_the_probe_never_sends_a_carriage_return_without_an_echo(monkeypatch, quirk):
+    fa = FakeAdapter(quirk).install(monkeypatch)
+    with pytest.raises(LinkError, match="No echo from the adapter. Unplug it for 10 seconds"):
+        SerialLink("COM9", 38400)
+    assert fa.executed == [] and b"\r" not in fa.typed and fa.opens == fa.closes == 1
+
+
+def test_auto_protocol_mode_is_seen_before_the_first_request_is_put_on_the_bus(monkeypatch):
+    reason, sink, fa = run(monkeypatch, "auto_protocol_reported", OPEN)
+    assert reason == "adapter_unsafe" and "0100" not in fa.executed and fa.n_obd == 0
+    assert fa.executed[-1] == "ATDPN" and sink.info is None
+
+
+# ---------------------------------------------------------------- S7: serve --live needs a confirmation and a valid port
+
+def test_serve_live_is_refused_without_the_parked_confirmation(monkeypatch, capsys):
+    from rangerdanger import cli
+    monkeypatch.setattr(cli, "Store", lambda *a, **k: pytest.fail("nothing may start before the checks"))
+    monkeypatch.setattr(cli, "_port_in_use", lambda: pytest.fail("nothing may start before the checks"))
+    assert cli.main(["serve", "--live", "COM5"]) == 2
+    err = capsys.readouterr().err
+    assert "--confirm-parked" in err and "Nothing was started" in err
+
+
+@pytest.mark.parametrize("port", ["COM5; calc", "COM1234", "COM", "..\\COM5", "\\\\.\\COM5", "/dev/ttyUSB0", "5", " COM5",
+                                  "COM5\n"])
+def test_serve_live_refuses_a_bad_port_name_on_windows(monkeypatch, capsys, port):
+    from rangerdanger import cli
+    monkeypatch.setattr(cli.sys, "platform", "win32")
+    monkeypatch.setattr(cli, "Store", lambda *a, **k: pytest.fail("nothing may start before the checks"))
+    monkeypatch.setattr(cli, "_port_in_use", lambda: pytest.fail("nothing may start before the checks"))
+    assert cli.main(["serve", "--live", port, "--confirm-parked"]) == 2
+    assert "serial port name such as COM5" in capsys.readouterr().err
+
+
+def test_port_name_rules_per_platform(monkeypatch):
+    from rangerdanger import cli
+    monkeypatch.setattr(cli.sys, "platform", "win32")
+    assert [cli._valid_port(p) for p in ("COM5", "COM123", "com5", "/dev/ttyUSB0")] == [True, True, False, False]
+    monkeypatch.setattr(cli.sys, "platform", "linux")
+    assert [cli._valid_port(p) for p in ("/dev/ttyUSB0", "/dev/ttyACM1", "COM5", "/dev/sda", "/dev/tty/../sda")] == [
+        True, True, False, False, False]
+
+
+def test_start_live_script_passes_the_confirmation_only_after_its_own_prompt():
+    text = (Path(__file__).parents[1] / "scripts" / "start-live.ps1").read_text(encoding="utf-8")
+    assert text.index("Type PARKED to continue") < text.index("'--confirm-parked'")
+    assert "Start-Server @('--live', $ComPort, '--confirm-parked')" in text

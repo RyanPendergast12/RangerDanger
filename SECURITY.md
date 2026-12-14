@@ -35,7 +35,7 @@ The latest internal review is in [docs/research/agents/09-security.md](docs/rese
 ## Privacy
 
 - Everything is stored in `data`, on your computer. There is no account, telemetry or cloud service.
-- A full VIN is never stored. Only a masked form is kept.
+- A full VIN is never stored. Only a masked form is kept. The optional local owner file (`data/vehicle-local/ranger.yaml`) refuses anything shaped like a VIN, is ignored by git, is never sent to a non-local model, and is hidden from MCP results by default.
 - AI is off by default and uses a local address. A remote provider must be allowed separately and must use `https`; then your question and the
   selected vehicle data go to that provider. An MCP client may be a cloud service: then whatever it reads, including maintenance notes and the masked VIN, leaves the
   computer.

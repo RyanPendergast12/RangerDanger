@@ -34,7 +34,7 @@ if (-not $ConfirmParked) {
     if ($answer -ne 'PARKED') { Exit-WithError 'Not confirmed, so nothing was started.' }
 }
 
-$status = Start-Server @('--live', $ComPort)
+$status = Start-Server @('--live', $ComPort, '--confirm-parked')
 Write-Host "Dashboard running at $Url. Waiting for the truck to answer on $ComPort..."
 $adapter = $null
 $why = ''

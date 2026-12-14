@@ -91,3 +91,12 @@ def test_the_8087_guard_fails_loudly(no_local_ai_server):
         socket.create_connection(("localhost", 8087))
     s.close()
     no_local_ai_server.clear()  # the guard recorded the attempts above on purpose; this test is the proof
+
+
+def test_demo_vehicle_electrical_check_lists_the_seeded_synthetic_logger_import(store):
+    """The demo logger trace sits on an older session; the check must still find it."""
+    g = Queries(store).guided_check("sim-ranger", "electrical")
+    imps = g["snapshot"]["logger_imports"]
+    assert imps, "the seeded synthetic logger import was not listed"
+    label = imps[0]["label"]
+    assert "SYNTHETIC" in label and ("aligned" in label or "NOT ALIGNED" in label) and "never used by rules" in label

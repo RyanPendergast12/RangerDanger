@@ -8,6 +8,7 @@ content goes to the record and to the owner-context lookup, and nowhere else (no
 from __future__ import annotations
 
 import re
+import unicodedata
 from pathlib import Path
 
 import yaml
@@ -19,7 +20,15 @@ EVIDENCE_CLASSES = ("MEASURED", "OWNER-REPORTED", "MANUFACTURER-CONFIRMED", "AUT
 MAX_BYTES = 64 * 1024
 LOCAL_SOURCE = "local owner file (data/vehicle-local/ranger.yaml), unverified"
 EXAMPLE_SOURCE = "EXAMPLE file with placeholder values; it says nothing about a real truck"
-_VIN_LIKE = re.compile(r"(?<![A-Za-z0-9])[A-Za-z0-9]{17}(?![A-Za-z0-9])")
+MAX_NODES = 5000  # the schema is small; anything bigger is hostile
+MAX_DEPTH = 12
+# VIN-like: 17 characters of the VIN alphabet (no I, O, Q) holding at least one digit AND one letter. A 17-character
+# all-letter or all-digit string is not treated as a VIN (documented in VEHICLE-COMPATIBILITY.md section 8).
+_WINDOW = re.compile(r"(?=([A-HJ-NPR-Z0-9]{17}))")
+_RUN = re.compile(r"[A-Za-z0-9]+")
+# Spaced out or grouped text ("1 F T Y ...", "1FTYR-44U5-4PA12345"): tokens of at most 8 characters joined by single
+# spaces, hyphens, dots or underscores. Plain words (4 or more letters, no digit) end a run, to keep notes usable.
+_SPACED = re.compile(r"[A-Za-z0-9]{1,8}(?:[ \t\-._][A-Za-z0-9]{1,8})+")
 _DATE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 _LIST_MAX = 20
 
@@ -32,7 +41,7 @@ def _txt(value: object, limit: int = 200) -> str | None:
     """Printable text only, capped. Control, bidi and other format characters are dropped."""
     if value is None or isinstance(value, (dict, list, set, bytes)):
         return None
-    text = "".join(c for c in str(value) if c.isprintable())[:limit].strip()
+    text = "".join(c for c in _fold(str(value)) if c.isprintable())[:limit].strip()
     return text or None
 
 
@@ -47,8 +56,40 @@ def _date(value: object) -> str:
     return text if text and _DATE.match(text) else "unknown"
 
 
+def _fold(text: str) -> str:
+    """NFKC (full-width digits become ASCII) and drop format and control characters (zero-width, soft hyphen, bidi)."""
+    folded = unicodedata.normalize("NFKC", text)
+    return "".join(c for c in folded if unicodedata.category(c) not in ("Cf", "Cc") or c in "\n\t")
+
+
+def _window_hit(token: str, shaped: bool = False) -> bool:
+    """`shaped`: for text that was spaced out or split, also demand the North American truck shape (last 4 digits)."""
+    for m in _WINDOW.finditer(token.upper()):
+        w = m[1]
+        if any(c.isdigit() for c in w) and any(c.isalpha() for c in w) and (not shaped or w[-4:].isdigit()):
+            return True
+    return False
+
+
+def _word(token: str) -> bool:
+    return len(token) >= 4 and token.isalpha()
+
+
 def _vin_like(text: str) -> bool:
-    return any(any(c.isdigit() for c in m[0]) for m in _VIN_LIKE.finditer(text))
+    """True if the text holds a VIN-shaped string, however it was disguised. Never returns the string."""
+    folded = _fold(text)
+    if any(_window_hit(r) for r in _RUN.findall(folded)):  # also inside a longer token
+        return True
+    for m in _SPACED.finditer(folded):
+        run: list[str] = []
+        for tok in re.split(r"[ \t\-._]", m[0]) + [None]:
+            if tok is None or _word(tok):
+                if run and _window_hit("".join(run), shaped=True):
+                    return True
+                run = []
+            else:
+                run.append(tok)
+    return False
 
 
 def _scalars(node: object):
@@ -61,6 +102,57 @@ def _scalars(node: object):
             yield from _scalars(v)
     elif node is not None:
         yield str(node)
+
+
+def _single(x: object) -> str | None:
+    """A scalar that is one alphanumeric token (a fragment of something longer), else None."""
+    t = _fold(str(x)) if x is not None and not isinstance(x, (dict, list, tuple, set)) else ""
+    return t if t and t.isalnum() and t.isascii() else None
+
+
+def _joined_siblings(node: object) -> bool:
+    """A VIN split over neighbouring list items or mapping values: join runs of single-token siblings."""
+    kids = list(node.values()) if isinstance(node, dict) else list(node) if isinstance(node, (list, tuple)) else []
+    run: list[str] = []
+    for k in kids + [None]:
+        tok = _single(k)
+        if tok is not None:
+            run.append(tok)
+            continue
+        if len(run) > 1 and _window_hit("".join(run)):
+            return True
+        run = []
+    return any(_joined_siblings(k) for k in kids if isinstance(k, (dict, list, tuple)))
+
+
+def _holds_vin(raw: object) -> bool:
+    return any(_vin_like(x) for x in _scalars(raw)) or _joined_siblings(raw)
+
+
+class _OverlayLoader(yaml.SafeLoader):
+    """safe_load without aliases, anchors, explicit tags or merge keys, and with caps on nodes and depth."""
+
+    def __init__(self, stream) -> None:
+        super().__init__(stream)
+        self._nodes = self._depth = 0
+
+    def compose_node(self, parent, index):
+        if self.check_event(yaml.AliasEvent):
+            raise yaml.YAMLError("aliases are not allowed")
+        ev = self.peek_event()
+        if getattr(ev, "anchor", None) is not None or getattr(ev, "tag", None) is not None:
+            raise yaml.YAMLError("anchors and tags are not allowed")
+        self._nodes += 1
+        self._depth += 1
+        if self._nodes > MAX_NODES or self._depth > MAX_DEPTH:
+            raise yaml.YAMLError("the file is too large or too deeply nested")
+        try:
+            node = super().compose_node(parent, index)
+        finally:
+            self._depth -= 1
+        if node.tag == "tag:yaml.org,2002:merge":
+            raise yaml.YAMLError("merge keys are not allowed")
+        return node
 
 
 def _refused(message: str) -> dict:
@@ -102,8 +194,14 @@ def _shape(raw: dict) -> dict:
 
 
 def load_overlay(path: Path | None = None, profile: str = "ford/ranger-2004") -> dict:
-    """{"status": absent | loaded | refused, "message", "example", "data"}. A missing file is normal."""
-    path = path or overlay_path()
+    """{"status": absent | loaded | refused, "message", "example", "data"}. A missing file is normal. Never raises."""
+    try:
+        return _load(path or overlay_path(), profile)
+    except Exception:  # noqa: BLE001 - whatever goes wrong, the caller gets "refused", never an exception
+        return _refused("The local owner file could not be used and was ignored.")
+
+
+def _load(path: Path, profile: str) -> dict:
     try:
         if not path.is_file():
             return {"status": "absent", "message": "No local owner file. That is normal.", "example": False, "data": {}}
@@ -116,23 +214,29 @@ def load_overlay(path: Path | None = None, profile: str = "ford/ranger-2004") ->
         text = blob.decode("utf-8")
     except (OSError, UnicodeDecodeError):
         return _refused("The local owner file could not be read as UTF-8 text.")
-    if _vin_like(text):  # checked on the raw text first, and again on the parsed values below
-        return _refused("The local owner file was refused because it contains a 17-character VIN-like string. "
-                        "Remove it (RangerDanger never stores a VIN) and reload.")
+    vin_msg = ("The local owner file was refused because it contains a 17-character VIN-like string. "
+               "Remove it (RangerDanger never stores a VIN) and reload.")
+    if _vin_like(text):  # on the raw text first, then on the parsed values, then on the shaped result
+        return _refused(vin_msg)
     try:
-        raw = yaml.safe_load(text)
+        raw = yaml.load(text, Loader=_OverlayLoader)
     except yaml.YAMLError as exc:  # the error text can quote the file, so it is never passed on
         line = getattr(getattr(exc, "problem_mark", None), "line", None)
-        return _refused("The local owner file is not valid YAML" + (f" (near line {line + 1})." if line is not None else "."))
+        return _refused("The local owner file is not valid YAML, or uses features that are not allowed (aliases, "
+                        "anchors, tags, very deep or very large nesting)" + (f" (near line {line + 1})." if line is not None else "."))
+    except (RecursionError, MemoryError, ValueError, OverflowError):
+        return _refused("The local owner file uses values or nesting that are not allowed.")
     if not isinstance(raw, dict):
         return _refused("The local owner file must be a YAML mapping.")
-    if any(_vin_like(s) for s in _scalars(raw)):
-        return _refused("The local owner file was refused because it contains a 17-character VIN-like string. "
-                        "Remove it (RangerDanger never stores a VIN) and reload.")
+    if _holds_vin(raw):
+        return _refused(vin_msg)
     if _txt(raw.get("profile"), 60) not in (None, profile):
         return _refused("The local owner file belongs to a different vehicle profile and was ignored.")
+    data = _shape(raw)
+    if _holds_vin(data):  # cleaning can join text that was apart
+        return _refused(vin_msg)
     return {"status": "loaded", "message": "Local owner file loaded. Every item in it is OWNER-REPORTED and unverified.",
-            "example": raw.get("example_only") is True, "data": _shape(raw)}
+            "example": raw.get("example_only") is True, "data": data}
 
 
 def _field(key: str, label: str, value: object, evidence: str, source: str, **extra) -> dict:

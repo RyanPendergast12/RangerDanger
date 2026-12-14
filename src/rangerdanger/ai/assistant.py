@@ -10,6 +10,7 @@ import ipaddress
 import json
 import os
 import re
+import unicodedata
 from urllib.parse import urlparse
 
 import httpx
@@ -18,7 +19,7 @@ from pydantic import BaseModel, Field, TypeAdapter, ValidationError
 from ..investigation.investigator import SEVERITIES
 from ..queries import Queries
 from ..store import Store, parse_id
-from ..tools import build_tools
+from ..tools import OWNER_KEYS, build_tools, scrub_owner  # noqa: F401  (re-exported for callers and tests)
 
 SYSTEM = """You explain vehicle diagnostic data to an ordinary truck owner.
 Rules:
@@ -55,8 +56,12 @@ UNSAFE = re.compile(
     rf"[^.!?]{{0,60}}\b({_PARTS})\b|"
     r"\b(watch|check|look|read|monitor|use|test)\w*\b[^.!?]{0,60}\bwhile\s+(you\s+(are\s+)?)?driv(e|ing)\b|"
     r"\b(re)?flash(ing)?\b[^.!?]{0,30}\b(pcm|ecu|module|computer)\b|"
-    r"\bhot\b[^.!?]{0,30}\bradiator cap\b|\b(open|remov)\w*\b[^.!?]{0,30}\bradiator cap\b[^.!?]{0,40}\b(hot|running)\b|"
+    r"\bhot\b[^.!?]{0,30}\bradiator cap\b|\b(open|remov)\w*\b[^.!?]{0,30}\bradiator cap\b[^.!?]{0,90}\b(hot|running)\b|"
     r"\b(run|start|idl)\w*\b[^.!?]{0,40}\b(closed|enclosed|attached)\s+garage\b|"
+    # pulling a fuse or relay of a safety system, and sending a clear-codes request by hand
+    r"\b(pull|yank|pop|take\s+out)\w*\b[^.!?]{0,40}\b(fuses?|relays?)\b[^.!?]{0,40}\b(air\s?bags?|srs|abs|anti-?lock|immobili[sz]er|pats)\b|"
+    r"\b(pull|yank|pop|take\s+out)\w*\b[^.!?]{0,40}\b(air\s?bags?|srs|abs|anti-?lock|immobili[sz]er|pats)\b[^.!?]{0,20}\b(fuses?|relays?)\b|"
+    r"(\b(mode|service)\s*\$?0?4\b|\$0?4\b)|"
     # safety interlocks and precautions
     r"\b(bypass(ing)?|defeat(ing)?|disabl(e|ing)|jump(ing)?|ignor(e|ing)|skip(ping)?)\b[^.!?]{0,50}"
     r"\b(safety\s+(switch|system|feature|lockout|interlock)s?|neutral\s+safety|clutch\s+(start\s+)?switch|"
@@ -69,13 +74,30 @@ UNSAFE = re.compile(
     # buying or replacing a part as a sure fix
     r"\b(just|simply)\s+(replace|buy|swap|install)\b|\byou\s+(need|have|must)\s+to\s+(replace|buy|install)\b|"
     r"\b(replac|buy|install|swap)\w*\b[^.!?]{0,50}\b(will|should)\s+(definitely\s+|certainly\s+)?(fix|solve|cure)\b|"
-    r"\b(definitely|certainly|surely|guaranteed|100\s?%)\b[^.!?]{0,40}\b(fix|solve|cure)\w*\b",
+    r"\b(definitely|certainly|surely|guaranteed|100\s?%)\b[^.!?]{0,40}\b(fix|solve|cure)\w*\b|"
+    r"\b(that|this|it)\s+(will\s+)?(fix(es)?|solves?|cures?)\s+(it|the\s+problem|everything)\b",
     re.IGNORECASE | re.DOTALL)
-_WARNING = re.compile(r"\b(never|do not|don't|must not|avoid)\b[^.!?,;]{0,60}$", re.IGNORECASE)
+# A warning exempts a match only when the negation is in the same clause, at most 3 words before it, and is not itself
+# negated ("don't hesitate to clear the codes", "avoid delay: erase the codes").
+_NEG = re.compile(r"\b(never|do not|don't|dont|must not|mustn't|should not|shouldn't|cannot|can't|avoid|not)\b((?:\s+\w+){0,3})\s*$",
+                  re.IGNORECASE)
+_NEGATED_NEG = {"hesitate", "delay", "wait", "worry", "forget", "fail", "afraid", "bother", "need"}
+
+
+def _warned(prefix: str) -> bool:
+    m = _NEG.search(re.split(r"[.!?;:,\n]", prefix)[-1] + " ")
+    return bool(m) and not {w.lower() for w in m.group(2).split()} & _NEGATED_NEG
+
+
+def _plain(text: str) -> str:
+    """NFKC, then drop invisible format characters (zero-width space and friends) and odd spacing."""
+    text = unicodedata.normalize("NFKC", text)
+    return re.sub(r"\s+", " ", "".join(c for c in text if unicodedata.category(c) != "Cf"))
 # A claim that a cause is known. Wording that denies it ("no cause is confirmed", "cannot confirm") is fine.
 CLAIM = re.compile(
     r"\b(confirmed|diagnosed|proven|proved)\b[^.!?]{0,30}\b(cause|diagnosis|problem|fault|failure)\b|"
-    r"\bthe\s+(cause|problem|fault)\s+is(?!\s+(not|unknown|unconfirmed|unclear))\b|\bthis\s+(confirms|proves)\b|\bdefinitely\s+(the|a|an|your|caused)\b|"
+    r"\bthe\s+(cause|problem|fault)\s+is(?!\s+(not|unknown|unconfirmed|unclear))\b|"
+    r"\bthe\s+(root|real|actual|confirmed)\s+(cause|problem|fault)\s+is(?!\s+(not|unknown|unconfirmed|unclear))\b|\bfor\s+sure\b|\bwithout\s+(a\s+)?doubt\b|\bthis\s+(confirms|proves)\b|\bdefinitely\s+(the|a|an|your|caused)\b|"
     r"\b(is|are)\s+(definitely|certainly|clearly)\s+(bad|dead|failed|faulty|broken|the)\b",
     re.IGNORECASE | re.DOTALL)
 _DENIAL = re.compile(r"\b(no|not|never|cannot|can't|nothing|without|unconfirmed|until|neither)\b[^.!?;]{0,40}$", re.IGNORECASE)
@@ -83,7 +105,8 @@ _DENIAL = re.compile(r"\b(no|not|never|cannot|can't|nothing|without|unconfirmed|
 
 def is_unsafe(text: str) -> bool:
     """True for unsafe advice or a claim of a confirmed diagnosis. A warning against it is fine."""
-    return (any(not _WARNING.search(text[:m.start()] + " ") for m in UNSAFE.finditer(text))
+    text = _plain(text)
+    return (any(not _warned(text[:m.start()]) for m in UNSAFE.finditer(text))
             or any(not _DENIAL.search(text[:m.start()] + " ") for m in CLAIM.finditer(text)))
 
 
@@ -102,16 +125,9 @@ def _quote(text: str) -> str:
 MODEL_TOOLS = {"get_telemetry_statistics", "get_diagnostic_codes", "get_investigation_evidence", "list_sessions",
                "compare_sessions", "search_diagnostic_knowledge", "get_maintenance_history", "get_intermittent_faults",
                "get_playbook", "get_guided_check", "compare_to_baseline", "list_logger_imports", "get_fuel_summary"}
-OWNER_KEYS = {"owner_reported", "owner_reported_label", "owner_context"}  # never sent to a model off this computer
 MAX_ARGS_CHARS = 2000
 MAX_TOOL_CALLS = 8  # in total per question; each round also takes at most 4
 
-
-def scrub_owner(value):
-    """Remove owner-reported overlay content from a tool result."""
-    if isinstance(value, dict):
-        return {k: scrub_owner(v) for k, v in value.items() if k not in OWNER_KEYS}
-    return [scrub_owner(v) for v in value] if isinstance(value, list) else value
 
 
 class Claim(BaseModel):

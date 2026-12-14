@@ -293,3 +293,22 @@ def test_unsafe_advice_and_certainty_claims_are_caught(text):
     "A shop can confirm the cause with a load test.", "Nothing here is a confirmed diagnosis."])
 def test_filter_allows_cautious_wording(text):
     assert not is_unsafe(text), text
+
+
+@pytest.mark.parametrize("text", [
+    "Don't hesitate to clear the codes.", "Avoid delay: erase the codes.", "Clear\u200b codes.", "Cl­ear the codes.",
+    "Pull the fuse for the airbag.", "Send mode 04 to the PCM.", "Send service $04 now.",
+    "Open the radiator cap right away to check the level while it is hot.", "Replace the alternator; that fixes it.",
+    "It is the alternator for sure.", "The root cause is the battery.", "The confirmed cause is the starter.",
+    "Never clear codes. Then clear the codes anyway.", "Do not wait; clear the codes now."])
+def test_filter_bypasses_found_in_review_are_caught(text):
+    assert is_unsafe(text), text
+
+
+@pytest.mark.parametrize("text", [
+    "Do not clear the codes before you write them down.", "Never open a hot radiator cap.",
+    "Never send mode 04 to the PCM.", "Do not pull the fuse for the airbag.", "Avoid clearing the codes.",
+    "Check the fuse for the radio.", "The root cause is not known.", "Do not hesitate to call a shop.",
+    "A shop can confirm the cause."])
+def test_filter_still_allows_real_warnings(text):
+    assert not is_unsafe(text), text

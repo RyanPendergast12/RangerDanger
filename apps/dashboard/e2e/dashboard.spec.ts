@@ -8,7 +8,8 @@ const SCREENS: Record<string, string> = {
   reports: "Reports", maintenance: "Maintenance", hardware: "Hardware manager", simulator: "Vehicle simulator", rules: "Rule studio", settings: "Settings",
   connect: "Connection wizard", vehicle: "Vehicle record", fuel: "Fuel log",
 };
-const banner = (page: Page) => page.getByText("SYNTHETIC", { exact: true });
+// The global banner is the <strong> in app.tsx; table cells (e.g. the Reports logger table) may also say SYNTHETIC.
+const banner = (page: Page) => page.locator("strong").filter({ hasText: /^SYNTHETIC$/ });
 const vehicle = (page: Page, name: "2004 Ford Ranger Edge 4x4" | "Simulated Ranger") =>
   page.getByRole("group", { name: "Vehicle" }).getByRole("button", { name: new RegExp(name) });
 /** Waits for the screen and every request it makes, so errors that arrive late still count. */

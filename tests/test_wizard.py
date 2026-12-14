@@ -89,7 +89,7 @@ def test_blocked_steps_and_plain_next_actions(monkeypatch, tmp_path, quirk, step
     if word:
         assert word in st[step]["plain_english_detail"] + st[step]["next_action"]
     later = STEPS[STEPS.index(step) + 1:]
-    assert not [s for s in later if st[s]["status"] == "done" and s not in ("profile", "parked", "disconnect", "coverage")]
+    assert not [s for s in later if st[s]["status"] == "done" and s not in ("profile", "disconnect", "coverage")]
     assert st["disconnect"]["status"] != "current"
 
 
@@ -130,3 +130,50 @@ def test_wizard_endpoint_and_status_carry_the_adapter(monkeypatch, tmp_path):
         c.app.state.runner._thread.join(60)
         w = c.get("/api/wizard", params={"vehicle_id": "sim-ranger"}).json()
         assert w["simulated"] and w["steps"][0]["simulated"]
+
+
+def test_parked_is_pending_until_a_live_session_was_started_with_the_confirmation(monkeypatch, tmp_path):
+    st = by_id(wizard.build(Queries(Store(tmp_path / "e.db")), PORT, False))
+    assert st["parked"]["status"] == "pending"  # real vehicle, nothing started
+    q, _ = record(monkeypatch, tmp_path, "clean")  # a session that never went through the confirmed start route
+    st = by_id(wizard.build(q, PORT, False, REAL_VEHICLE))
+    assert st["parked"]["status"] != "done"
+
+
+def test_the_start_route_records_the_confirmation_and_the_wizard_reads_it(monkeypatch, tmp_path):
+    with TestClient(create_app(Store(tmp_path / "t.db")), base_url="http://127.0.0.1:8420") as c:
+        runner = c.app.state.runner
+
+        def fake_live(port, baud=None):  # the real collector and a byte-level fake adapter, run to the end
+            s = Session(runner.store, REAL_VEHICLE, load_rules(config.RULES_DIR), source="fake", synthetic=False)
+            fa = FakeAdapter("clean").install(monkeypatch)
+            fa.hook = lambda fa, c: "?" if c in ("AT@1", "STI") else None  # does not call itself a simulator
+            s.finish(Collector(lambda: GuardedTransport(SerialLink(port), fa.clock), fa.clock, s).run(60))
+            return s
+        monkeypatch.setattr(runner, "live", fake_live)
+        assert c.post("/api/hardware/start", json={"port": "COM9"}).status_code == 422  # no confirmation, no start
+        assert c.post("/api/hardware/start", json={"port": "COM9", "confirm_parked": True}).status_code == 200
+        w = c.get("/api/wizard", params={"vehicle_id": REAL_VEHICLE}).json()
+        st = {x["id"]: x for x in w["steps"]}
+        assert not w["simulated"] and st["adapter"]["evidence"]["profile_id"] == "generic_elm327"
+        assert st["parked"]["status"] == "done" and "started with that confirmation" in st["parked"]["plain_english_detail"]
+        ev = c.app.state.runner.store.rows("SELECT kind FROM events WHERE kind='parked_confirmed'")
+        assert len(ev) == 1
+
+
+def test_the_demo_never_shows_the_parked_step_as_done(tmp_path):
+    with TestClient(create_app(Store(tmp_path / "t.db")), base_url="http://127.0.0.1:8420") as c:
+        c.post("/api/simulator/start", json={"scenario": "healthy_idle", "speed": 0})
+        c.app.state.runner._thread.join(60)
+        st = {x["id"]: x for x in c.get("/api/wizard", params={"vehicle_id": "sim-ranger"}).json()["steps"]}
+        assert st["parked"]["status"] in ("pending", "current")
+        assert "the demo does not ask for the parked confirmation; a real session will" in st["parked"]["plain_english_detail"]
+
+
+def test_a_simulation_does_not_read_as_done_for_steps_nothing_ran(monkeypatch, tmp_path):
+    q, _ = record(monkeypatch, tmp_path, "clean")
+    st = by_id(wizard.build(q, PORT, False))
+    for sid in ("driver", "port"):
+        assert st[sid]["status"] == "unavailable" and "no adapter is involved" in st[sid]["plain_english_detail"].lower()
+    assert st["profile"]["status"] == "unavailable"
+    assert st["parked"]["status"] != "done"

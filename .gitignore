@@ -31,3 +31,7 @@ playwright-report/
 # Owner-specific vehicle overlay (real file). The synthetic *.local.example.yaml is committed.
 vehicle-profiles/**/*.local.yaml
 data/vehicle-local/
+# owner-specific overlay files anywhere
+*.local.yaml
+!*.local.example.yaml
+!vehicle-profiles/ford/ranger-2004.local.example.yaml

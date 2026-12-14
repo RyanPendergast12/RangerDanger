@@ -47,3 +47,13 @@ def no_local_ai_server(monkeypatch):
     monkeypatch.setattr(socket, "create_connection", create_connection)
     yield attempts
     assert not attempts, f"a test attempted a connection to port {FORBIDDEN_PORT}: {attempts}"
+
+
+@pytest.fixture(autouse=True)
+def no_real_serial_port(monkeypatch):
+    """A test that forgot to patch serial.Serial must fail loudly, never open a real COM port."""
+    import serial
+
+    def refuse(*a, **k):
+        raise AssertionError(f"TEST TRIED TO OPEN A REAL SERIAL PORT: {a!r}")
+    monkeypatch.setattr(serial, "Serial", refuse)

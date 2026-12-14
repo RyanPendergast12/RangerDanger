@@ -94,7 +94,8 @@ def build(q: Queries, ports: list[dict], running: bool, vehicle_id: str | None =
                 "ORDER BY started_at DESC, n DESC LIMIT 1", vid)
     caps = (s or {}).get("capabilities") or {}
     summary = (s or {}).get("summary") or {}
-    ev = _events(q, s["n"], "adapter_quirk", "adapter_identity", "dtc", "readiness", "freeze_frame") if s else {}
+    ev = _events(q, s["n"], "adapter_quirk", "adapter_identity", "dtc", "readiness", "freeze_frame",
+                                  "parked_confirmed") if s else {}
     quirks = {d["quirk"] for d in ev.get("adapter_quirk", [])}
     adapter = caps.get("adapter") or (ev["adapter_identity"][-1] if ev.get("adapter_identity") else None)
     connected = bool(caps.get("adapter"))
@@ -112,8 +113,8 @@ def build(q: Queries, ports: list[dict], running: bool, vehicle_id: str | None =
     add = steps.append
 
     # 1 and 2: the port list. The driver itself cannot be checked from here.
-    if sim and not ports:
-        add(_step("driver", "Windows driver check", "done", "Not needed for the simulator.", None))
+    if sim:
+        add(_step("driver", "Windows driver check", "unavailable", "No adapter is involved, so there is no driver to check.", None))
     else:
         add(_step("driver", "Windows driver check", "done" if (ftdi or connected) else "needs_hardware",
                   "RangerDanger cannot check the driver itself. It only sees whether a serial port with the USB "
@@ -125,8 +126,8 @@ def build(q: Queries, ports: list[dict], running: bool, vehicle_id: str | None =
     if fail == 2:
         what, todo = BLOCKED[next(k for k in ("port_busy", "port_missing") if k in quirks)]
         add(_step("port", "Find the COM port", "blocked", what, todo, {"end_reason": reason}, "GET /api/hardware/ports"))
-    elif sim and not ports:
-        add(_step("port", "Find the COM port", "done", "The simulator needs no COM port.", None))
+    elif sim:
+        add(_step("port", "Find the COM port", "unavailable", "No adapter is involved, so there is no COM port.", None))
     else:
         many = len(ports) > 1
         add(_step("port", "Find the COM port", "done" if ports and not many else "pending" if many else "needs_hardware",
@@ -157,7 +158,7 @@ def build(q: Queries, ports: list[dict], running: bool, vehicle_id: str | None =
 
     # 4: profile
     ov = record["overlay"]
-    add(_step("profile", "Select the saved Ranger profile", "done",
+    add(_step("profile", "Select the saved Ranger profile", "unavailable" if sim else "done",
               f"Profile {vehicle['profile']} (public, generic). Engine: {vehicle['engine']}. Owner file: {ov['status']}. "
               "Owner-reported facts are not measurements; live discovery overrides them. "
               f"Verified on a real vehicle: {'yes' if record['verified_on_vehicle'] else 'no'}.",
@@ -166,13 +167,16 @@ def build(q: Queries, ports: list[dict], running: bool, vehicle_id: str | None =
                "overlay_example": ov["example"], "verified_on_vehicle": record["verified_on_vehicle"]},
               f"GET /api/vehicles/{vid}/record"))
 
-    # 5: parked (the start request refuses to run without confirm_parked: true)
-    started = bool(s)
-    add(_step("parked", "Confirm the vehicle is parked safely", "done" if (started or sim) else "pending",
+    # 5: parked. Done only when a live session was started through the API with the confirmation (it records the event).
+    confirmed = bool(ev.get("parked_confirmed")) and not sim
+    add(_step("parked", "Confirm the vehicle is parked safely", "done" if confirmed else "pending",
               "Starting a live session needs the explicit confirmation that the vehicle is parked. This page cannot "
-              "give it for you. " + PARKED,
-              None if (started or sim) else "Tick 'The vehicle is parked' when you press Start.",
-              {"confirmation_required_by_server": True}, "POST /api/hardware/start"))
+              "give it for you. " + PARKED
+              + (" A live session was started with that confirmation." if confirmed else "")
+              + (" simulated: the demo does not ask for the parked confirmation; a real session will." if sim else ""),
+              None if confirmed else "Tick 'The vehicle is parked' when you press Start.",
+              {"confirmation_required_by_server": True, "confirmed_for_last_session": confirmed},
+              "POST /api/hardware/start"))
 
     # 6: connection, 7: protocol
     ad = caps.get("adapter") or {}
