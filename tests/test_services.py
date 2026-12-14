@@ -147,7 +147,7 @@ def test_mcp_tools_over_a_client_session(seeded):
                 "rule_id": "RD-ELEC-004", "session_id": "S-000005"}, "get_investigation": {"investigation_id": inv},
                 "get_investigation_evidence": {"investigation_id": inv}, "search_diagnostic_knowledge": {
                 "query": "P0171 lean"}, "compare_before_after_repair": v | {"date": "2026-01-01"},
-                "get_data_quality": {"session_id": "S-000005"}, "sim_generate_fault_session": {
+                "get_data_quality": {"session_id": "S-000005"}, "get_fuel_summary": v | {"month_a": "2026-01", "month_b": "2026-02"}, "sim_generate_fault_session": {
                 "scenario_id": "healthy_idle", "duration_s": 20}, "sim_replay_session": {"session_id": "S-000001"}}
             for name, tool in tools.items():
                 default = v if "vehicle_id" in tool.input_schema.get("properties", {}) else {}

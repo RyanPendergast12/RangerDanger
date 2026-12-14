@@ -309,7 +309,42 @@ class Runner:
         day = (datetime.now(UTC) - timedelta(days=3)).date().isoformat()
         self.store.insert("maintenance", vehicle_id=SIM_VEHICLE, date=day, kind="repair",
                           title="Cleaned and tightened battery terminals (synthetic)", notes="Synthetic example entry.")
+        self._seed_fillups()
         return ids
+
+    def _seed_fillups(self) -> None:
+        """Demo only: six months of SYNTHETIC fill-ups for the simulated vehicle. Runs once."""
+        from .fuel import record_fillup
+        if self.store.one("SELECT n FROM fillups WHERE vehicle_id=? LIMIT 1", SIM_VEHICLE):
+            return
+        today, odo, carry = datetime.now(UTC).date(), 84000.0, 0.0
+        # (km driven in the month, price per litre, litres per 100 km): spend rises from month 4 on
+        plan = [(1000, .95, 11), (1000, .95, 11), (1000, .95, 11), (1000, 1.0, 11), (1500, 1.05, 11.5),
+                (2000, 1.30, 12)]
+        y, mo = today.year, today.month - 7
+        if mo < 1:
+            y, mo = y - 1, mo + 12
+
+        def add(day: int, km: float, price: float, per100: float, full=True, missed=False):
+            nonlocal odo, carry
+            burned = km * per100 / 100
+            if missed:  # an unlogged full fill-up happened half way; only the second half is logged
+                burned /= 2
+            vol = round(burned + carry, 2) if full else round(burned * .5, 2)
+            vol = vol or 40.0  # the starting fill
+            carry = 0.0 if full else carry + burned - vol
+            odo += km
+            record_fillup(self.store, SIM_VEHICLE, date=f"{y:04d}-{mo:02d}-{day:02d}", odometer_km=odo, volume_l=vol,
+                          total_cost=round(vol * price, 2), full_tank=full, missed_before=missed,
+                          fuel_grade="regular (synthetic)", note="Synthetic demo entry.")
+
+        add(24, 0, .95, 11)  # starting full tank, in the month before the plan
+        for i, (km, price, per100) in enumerate(plan):
+            mo += 1
+            if mo > 12:
+                y, mo = y + 1, 1
+            for j, day in enumerate((3, 10, 17, 24)):
+                add(day, km / 4, price, per100, full=not (i == 1 and j == 1), missed=(i == 3 and j == 0))
 
 
 def evaluate_recording(store: Store, session: int, rules: list[Rule]) -> dict:

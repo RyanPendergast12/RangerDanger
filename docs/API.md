@@ -18,6 +18,7 @@ Vehicles are `ranger-2004` (real) and `sim-ranger` (synthetic). Errors are `{"de
 | Findings | `GET /api/detections`, `GET /api/detections/{id}`, `POST /api/detections/{id}/status`, `GET /api/investigations`, `GET /api/investigations/{id}`, `POST /api/investigations/{id}/status` |
 | Rules | `GET /api/rules`, `GET /api/rule-sources`, `POST /api/rules/test` ([format](RULES.md)) |
 | Maintenance | `POST /api/maintenance`, `POST /api/reminders`, `DELETE /api/maintenance/{id}`, `DELETE /api/reminders/{id}` |
+| Fuel | `POST /api/fillups`, `DELETE /api/fillups/{id}`, `GET /api/vehicles/{id}/fuel?a=YYYY-MM&b=YYYY-MM` (local record keeping, see [FUEL-TRACKING.md](FUEL-TRACKING.md)) |
 | Reports and AI | `GET /api/report?vehicle_id=&fmt=html`, `md` or `json`, `GET /api/ai/status`, `POST /api/ai/ask`, `GET /api/knowledge?query=` |
 | Admin | `GET` and `PATCH /api/settings`, `POST /api/retention/apply`, `GET /api/audit`, `POST /api/backup` |
 | Live stream | WebSocket `/api/ws`. Message types: `hello`, `connected`, `telemetry`, `event`, `detection`, `session_end`. Clients only listen |

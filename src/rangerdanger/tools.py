@@ -150,6 +150,13 @@ def build_tools(store: Store) -> list[Callable[..., Any]]:
         """Repairs, service records and reminders."""
         return q.maintenance(vehicle_id)
 
+    def get_fuel_summary(vehicle_id: str = REAL_VEHICLE, month_a: str | None = None,
+                         month_b: str | None = None) -> dict[str, Any]:
+        """Hand-logged fill-ups: economy per interval, monthly spend, and a split of the spend change between two
+        months (YYYY-MM) into distance, price and economy. Expenditure alone is not a fault diagnosis."""
+        r = q.fuel(vehicle_id, month_a, month_b)
+        return r | {"fills": r["fills"][-30:], "intervals": r["intervals"][-30:], "months": r["months"][-24:]}
+
     def compare_before_after_repair(date: str, vehicle_id: str = REAL_VEHICLE) -> dict[str, Any]:
         """Findings before and after a date (YYYY-MM-DD). Correlation only."""
         return q.before_after(vehicle_id, date)
@@ -178,6 +185,6 @@ _NAMES = {
     "get_freeze_frame", "get_emissions_readiness", "list_sessions", "get_session_summary", "compare_sessions",
     "search_recorded_events", "list_active_detections", "get_detection_details", "list_detection_rules",
     "evaluate_rule_against_recording", "list_investigations", "get_investigation", "get_investigation_evidence",
-    "get_intermittent_faults", "search_diagnostic_knowledge", "get_maintenance_history",
+    "get_intermittent_faults", "search_diagnostic_knowledge", "get_maintenance_history", "get_fuel_summary",
     "compare_before_after_repair", "generate_diagnostic_report", "get_data_quality", "list_simulation_scenarios",
 }

@@ -33,6 +33,10 @@ CREATE TABLE IF NOT EXISTS investigations(n INTEGER PRIMARY KEY AUTOINCREMENT, v
   doc TEXT DEFAULT '{}', resolution TEXT);
 CREATE TABLE IF NOT EXISTS maintenance(n INTEGER PRIMARY KEY AUTOINCREMENT, vehicle_id TEXT, date TEXT,
   kind TEXT, title TEXT, odometer_km REAL, cost REAL, receipt_ref TEXT, notes TEXT, investigation INTEGER);
+CREATE TABLE IF NOT EXISTS fillups(n INTEGER PRIMARY KEY AUTOINCREMENT, vehicle_id TEXT, date TEXT, odometer_km REAL,
+  volume_l REAL, total_cost REAL, full_tank INTEGER, missed_before INTEGER DEFAULT 0, fuel_grade TEXT, note TEXT,
+  synthetic INTEGER, created_at TEXT);
+CREATE INDEX IF NOT EXISTS fillups_idx ON fillups(vehicle_id, date, odometer_km);
 CREATE TABLE IF NOT EXISTS reminders(n INTEGER PRIMARY KEY AUTOINCREMENT, vehicle_id TEXT, title TEXT,
   interval_km REAL, interval_days INTEGER, last_km REAL, last_date TEXT, source TEXT);
 CREATE TABLE IF NOT EXISTS audit(n INTEGER PRIMARY KEY AUTOINCREMENT, at TEXT, kind TEXT, detail TEXT);
@@ -48,7 +52,7 @@ CREATE INDEX IF NOT EXISTS logger_seq ON logger_samples(import_id, seq);
 CREATE INDEX IF NOT EXISTS logger_t ON logger_samples(import_id, t_src);
 """
 PREFIX = {"sessions": "S", "detections": "DET", "evidence": "EV", "investigations": "INV",
-          "maintenance": "MNT", "reminders": "REM", "imports": "IMP"}
+          "maintenance": "MNT", "fillups": "FIL", "reminders": "REM", "imports": "IMP"}
 JSON_COLS = {"capabilities", "summary", "data", "doc", "resolution"}
 
 SIM_VEHICLE = "sim-ranger"
@@ -191,7 +195,7 @@ class Store:
         ids = [r["n"] for r in self.rows("SELECT n FROM sessions WHERE vehicle_id=?", vehicle_id)]
         for n in ids:
             self.delete_session(n)
-        for table in ("investigations", "maintenance", "reminders"):
+        for table in ("investigations", "maintenance", "fillups", "reminders"):
             self.run(f"DELETE FROM {table} WHERE vehicle_id=?", vehicle_id)
         self.run("UPDATE vehicles SET vin_masked=NULL, odometer_km=NULL WHERE id=?", vehicle_id)
         self.audit("vehicle_data_deleted", vehicle_id)

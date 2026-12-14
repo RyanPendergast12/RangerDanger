@@ -16,7 +16,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import AfterValidator, BaseModel, Field, ValidationError
 from yaml import YAMLError
 
-from .. import __version__, config, reports
+from .. import __version__, config, fuel, reports
 from ..ai.assistant import Assistant
 from ..detection.rules import load_sources, parse_rule
 from ..identify import identify
@@ -69,6 +69,18 @@ class MaintenanceIn(BaseModel):
     cost: float | None = Field(None, ge=0, le=1e7)
     receipt_ref: str | None = Field(None, max_length=200)
     notes: str | None = Field(None, max_length=4000)
+
+
+class FillupIn(BaseModel):
+    vehicle_id: str
+    date: Day
+    odometer_km: float = Field(ge=0, le=3e6)
+    volume_l: float = Field(gt=0, le=fuel.MAX_VOLUME_L)
+    total_cost: float | None = Field(None, gt=0, le=1e5)
+    full_tank: bool = True
+    missed_before: bool = False
+    fuel_grade: str | None = Field(None, max_length=fuel.GRADE_CAP)
+    note: str | None = Field(None, max_length=fuel.NOTE_CAP)
 
 
 class ReminderIn(BaseModel):
@@ -389,6 +401,18 @@ def create_app(store: Store | None = None) -> FastAPI:
         q.vehicle(body.vehicle_id)
         return {"id": public_id("maintenance", store.insert("maintenance", **body.model_dump()))}
 
+    @app.post("/api/fillups")
+    def add_fillup(body: FillupIn):
+        n = fuel.record_fillup(store, **body.model_dump())
+        rep = q.fuel(body.vehicle_id)
+        row = next(f for f in rep["fills"] if f["id"] == public_id("fillups", n))
+        return {"id": row["id"], "synthetic": row["synthetic"], "economy": row["economy"],
+                "odometer_km": q.vehicle(body.vehicle_id)["odometer_km"]}
+
+    @app.get("/api/vehicles/{vid}/fuel")
+    def vehicle_fuel(vid: str, a: str | None = None, b: str | None = None):
+        return q.fuel(vid, a, b)
+
     @app.post("/api/reminders")
     def add_reminder(body: ReminderIn):
         q.vehicle(body.vehicle_id)
@@ -397,7 +421,7 @@ def create_app(store: Store | None = None) -> FastAPI:
         return {"id": public_id("reminders", store.insert("reminders", **body.model_dump()))}
 
     @app.delete("/api/{table}/{ident}")
-    def delete_entry(table: Literal["maintenance", "reminders"], ident: str):
+    def delete_entry(table: Literal["maintenance", "fillups", "reminders"], ident: str):
         if not store.run(f"DELETE FROM {table} WHERE n=?", parse_id(table, ident)).rowcount:
             raise HTTPException(404, f"{ident} not found")
         return {"deleted": ident}

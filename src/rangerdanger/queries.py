@@ -9,7 +9,7 @@ from functools import lru_cache
 
 import yaml
 
-from . import config
+from . import config, fuel
 from .detection.rules import load_rules
 from .protocol.signals import SIGNALS
 from .simulator.scenarios import SCENARIOS
@@ -427,6 +427,12 @@ class Queries:
         rem = [present("reminders", r) | reminder_status(r, v["odometer_km"], date.today())
                for r in self.s.rows("SELECT * FROM reminders WHERE vehicle_id=?", vehicle_id)]
         return {"odometer_km": v["odometer_km"], "records": recs, "reminders": rem}
+
+    def fuel(self, vehicle_id: str, a: str | None = None, b: str | None = None) -> dict:
+        """Fill-ups, economy per interval, monthly table and spend decomposition. Local record keeping only."""
+        v = self.vehicle(vehicle_id)
+        return fuel.report(fuel.load_fills(self.s, vehicle_id), v["synthetic"], a, b,
+                           units=self.s.settings()["units"])
 
     def trends(self, vehicle_id: str) -> dict:
         """Warm-idle means per session. Descriptive only; no remaining-life estimate is made."""
