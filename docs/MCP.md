@@ -1,7 +1,7 @@
 # MCP server
 
 RangerDanger includes a local [MCP](https://modelcontextprotocol.io) server on stdio, so an AI client can read your recorded data.
-It has 35 tools: 33 read the database and bundled files, and two (`sim_generate_fault_session`, `sim_replay_session`) record
+It has 41 tools: 39 read the database and bundled files, and two (`sim_generate_fault_session`, `sim_replay_session`) record
 **synthetic** sessions. None talks to an adapter, so no client can send anything to the vehicle.
 
 **Privacy.** The server sends nothing over the network, but your AI client may pass tool results to its provider. Many clients are
@@ -41,6 +41,15 @@ In JSON, double each backslash. `scripts\start-mcp.ps1` does the same for client
 | `RANGERDANGER_MCP_SIM=0` | Removes the two simulation tools |
 | `RANGERDANGER_DATA` | Uses another data folder |
 
+## Playbook and guided-check tools
+
+- `get_playbook(playbook_id?)`: playbook text (hypotheses with verify lines, what it cannot show, safety); no id lists them.
+- `get_guided_check(topic, vehicle_id)`: topic `electrical` or `fuel`; playbook, evidence snapshot, missing evidence, ordered safe next
+  checks. Never a verdict. The snapshot can include OWNER-REPORTED overlay facts, like `get_vehicle_record`; a cloud client sees them.
+- `compare_to_baseline(session_id)`: one session against the mean of the vehicle's healthy sessions, with synthetic, stale and logger labels.
+
+See [AI-SAFETY.md](AI-SAFETY.md) for what the built-in assistant may call.
+
 ## Using it
 
 - Try "List the open investigations for sim-ranger and cite the evidence ids".
@@ -51,6 +60,6 @@ In JSON, double each backslash. `scripts\start-mcp.ps1` does the same for client
 
 ## Tested
 
-On Windows, the official Python SDK client (2.3.0) connected through both launch methods, listed 35 tools and called some of them.
+On Windows, the official Python SDK client (2.3.0) connected through both launch methods, listed 35 tools (before `get_playbook`, `get_guided_check` and `compare_to_baseline` were added) and called some of them.
 The Claude Code configuration follows its documentation but has not been tried in Claude Code. No other client has been tried.
 Background: [research notes](research/agents/07-ai-mcp.md).

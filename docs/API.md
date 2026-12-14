@@ -66,3 +66,26 @@ Vehicles are `ranger-2004` (real) and `sim-ranger` (synthetic). Errors are `{"de
 - Event `adapter_quirk`: payload `{quirk, request, explanation}`; `explanation` is fixed wording, never adapter text. One per quirk and
   request per connection. Event `adapter_identity` carries the identity object above, sent before the protocol check so it survives a
   failed connection.
+
+## Playbooks, guided checks, knowledge and AI answers (read-only)
+
+- `GET /api/playbooks`: `[{id, title, category, opens_investigation, summary}]`. `id` is the playbook category (`electrical`,
+  `fuel_expenditure`, ...). `fuel_expenditure` has `opens_investigation: false`: no rule opens it.
+- `GET /api/playbooks/{id}`: `{id, title, category, needs_signals, cannot_show[], safety[], ranking_note, hypotheses: [{id, title,
+  verify: [{kind, text}]}]}`. `kind` is `RECORDS`, `OBD`, `MANUAL`, `WOULD ARGUE AGAINST` or `OTHER`. No scores are shown.
+- `GET /api/vehicles/{vid}/guided/{topic}` (`electrical` or `fuel`): `{vehicle_id, topic, synthetic, labels[], playbook (as above, each
+  hypothesis also has `uses[]` naming the snapshot sections it relies on), grounding {session, end_reason, signals {valid, stale,
+  no_data, unsupported, unknown_support}, adapter_quirks[]}, snapshot, missing_evidence[], next_checks: [{order, kind, text}],
+  verdict: null, verdict_note}`. `kind` is `MANUAL`, `RECORD`, `IMPORT`, `SHOP` or `SAFETY`. The electrical snapshot holds recent
+  sessions' voltage summaries, `adapter_voltage_state`, logger imports (each with a `label`: aligned or NOT ALIGNED, SYNTHETIC or
+  real), battery-related maintenance records and `owner_reported` (labelled OWNER-REPORTED, local only). The fuel snapshot holds the
+  fuel summary, the spend split, recent session trims and coolant, and the codes read. There is never a verdict.
+- `GET /api/knowledge?query=`: each card now also has `kind` (`card`, `dtc`, `playbook`, `document`), `evidence_class`, `cited_sources[]`,
+  `applies_to`, `limits`, `vehicle_specific` and `notes[]`. Show `notes` with the card ("pattern to check, not a diagnosis"; "check by
+  VIN locally").
+- `GET /api/sessions/compare`: adds `sessions {a, b}` (synthetic, end_reason, logger_imports) and `warnings[]`.
+- `GET /api/report`: adds `include_private=false`. Reports gain Data origin, Telemetry coverage, Adapter, External logger recordings,
+  Fuel log, and (vehicle and investigation reports) Missing evidence and Suggested next checks. The owner overlay appears only with
+  `include_private=true`, labelled OWNER-REPORTED.
+- `POST /api/ai/ask`: adds `caution`, `diagnosis_note`, `safety[]` (the playbook's fixed text), `knowledge[]` (the cards the model
+  was given) and, on each entry of `unsupported_claims`, `label: "no evidence yet"`.

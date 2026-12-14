@@ -241,6 +241,18 @@ def create_app(store: Store | None = None) -> FastAPI:
                      "maintenance": q.maintenance}.items():
         app.get(f"/api/vehicles/{{vehicle_id}}/{name}", name=name)(fn)
 
+    @app.get("/api/playbooks")
+    def playbooks():
+        return q.playbooks()
+
+    @app.get("/api/playbooks/{pid}")
+    def playbook(pid: str):
+        return q.playbook(pid)
+
+    @app.get("/api/vehicles/{vid}/guided/{topic}")
+    def guided(vid: str, topic: Literal["electrical", "fuel"]):
+        return q.guided_check(vid, topic)
+
     @app.get("/api/vehicles/{vid}/before-after")
     def before_after(vid: str, date: Day):
         return q.before_after(vid, date)
@@ -445,8 +457,9 @@ def create_app(store: Store | None = None) -> FastAPI:
     # -- reports, AI, settings
     @app.get("/api/report")
     def report(vehicle_id: str, investigation: str | None = None, session: str | None = None,
-               fmt: Literal["json", "md", "html"] = "html"):
-        r = reports.build(q, vehicle_id=vehicle_id, investigation=investigation, session=session)
+               fmt: Literal["json", "md", "html"] = "html", include_private: bool = False):
+        r = reports.build(q, vehicle_id=vehicle_id, investigation=investigation, session=session,
+                          include_private=include_private)
         if fmt == "json":
             return r
         return HTMLResponse(reports.html(r)) if fmt == "html" else PlainTextResponse(

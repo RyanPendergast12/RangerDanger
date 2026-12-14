@@ -175,6 +175,20 @@ def build_tools(store: Store) -> list[Callable[..., Any]]:
         """Error rates, sample rates and latency for one session."""
         return q.data_quality(session_id)
 
+    def get_playbook(playbook_id: str | None = None) -> Any:
+        """Reference playbook text (hypotheses to check with their verify lines, what it cannot show, safety). With no id,
+        lists the playbooks. Ranked possibilities, never a diagnosis."""
+        return q.playbook(playbook_id) if playbook_id else q.playbooks()
+
+    def get_guided_check(topic: str, vehicle_id: str = REAL_VEHICLE) -> dict[str, Any]:
+        """Guided walkthrough for topic 'electrical' or 'fuel': playbook, current evidence snapshot, missing evidence
+        and safe next checks. Never a verdict."""
+        return q.guided_check(vehicle_id, topic)
+
+    def compare_to_baseline(session_id: str) -> dict[str, Any]:
+        """One session against the mean of the vehicle's healthy sessions, with synthetic, stale and logger labels."""
+        return q.compare_to_baseline(session_id)
+
     def list_simulation_scenarios() -> list[dict[str, Any]]:
         """Available synthetic scenarios."""
         return q.scenarios()
@@ -191,4 +205,5 @@ _NAMES = {
     "evaluate_rule_against_recording", "list_investigations", "get_investigation", "get_investigation_evidence",
     "get_intermittent_faults", "search_diagnostic_knowledge", "get_maintenance_history", "get_fuel_summary",
     "compare_before_after_repair", "generate_diagnostic_report", "get_data_quality", "list_simulation_scenarios",
+    "get_playbook", "get_guided_check", "compare_to_baseline",
 }

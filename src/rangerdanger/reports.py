@@ -1,10 +1,11 @@
 """Diagnostic reports as JSON, Markdown or self-contained printable HTML."""
 from __future__ import annotations
 
+import json
 import re
 from html import escape
 
-from . import __version__
+from . import __version__, wizard
 from .queries import Queries
 from .store import now_iso
 
@@ -13,8 +14,64 @@ DISCLAIMER = ("Observations are measured values. Hypotheses are ranked possibili
 SYNTHETIC = "SYNTHETIC DATA: produced by the RangerDanger simulator. It does not describe a real vehicle."
 
 
-def build(q: Queries, *, vehicle_id: str, investigation: str | None = None, session: str | None = None) -> dict:
-    """A report is a title plus sections; each section is (heading, kind, content)."""
+def _extras(q: Queries, v: dict, vehicle_id: str, investigation: str | None, session: str | None,
+            include_private: bool) -> list[tuple[str, str, object]]:
+    """Provenance sections added to every report: what is real, covered, missing and external."""
+    g = q.grounding(vehicle_id)
+    steps = {s["id"]: s for s in wizard.build(q, [], False, vehicle_id)["steps"]}
+    out: list[tuple[str, str, object]] = [
+        ("Data origin", "text", ("SYNTHETIC: simulator data, not a truck." if v["synthetic"] else
+                                 "Real vehicle record, recorded through an adapter. Nothing here has been verified "
+                                 "on a real truck by this project.")
+         + " Owner-reported facts are not measurements. External logger recordings are a separate source.")]
+    cov = g["signals"]
+    scope = f"latest session {g['session']}" if g["session"] else "no session yet"
+    out.append((f"Telemetry coverage ({scope})", "table", [["State", "Count", "Signals"]] + [
+        [k, len(cov[k]), ", ".join(cov[k][:20])] for k in ("valid", "stale", "no_data", "unsupported", "unknown_support")]
+        + [["note", "", "stale, no_data and unsupported are three different things, and none of them means healthy"]]))
+    ad = (steps.get("adapter") or {}).get("evidence") or {}
+    fw = ad.get("firmware") or {}
+    out.append(("Adapter", "table", [["Field", "Value"],
+                                     ["Identity", ad.get("profile_id") or "not identified yet"],
+                                     ["Identity confidence", ad.get("identity_confidence") or "unknown"],
+                                     ["Firmware", fw.get("version") if fw.get("determinable") else "not readable"],
+                                     ["Firmware note", fw.get("note") or ""],
+                                     ["Adapter quirks logged", ", ".join(sorted({str(x["quirk"]) for x in g["adapter_quirks"]})) or "none"]]))
+    scope_imports = q._import_labels(session) if session else g["logger_imports"]
+    out.append(("External logger recordings (separate source, never used by rules)", "table",
+                [["Id", "Session", "File", "Device", "Alignment", "Origin", "Warnings"]] + [
+                    [i["id"], i["session"], i["file_name"], i["device"], "aligned" if i["aligned"] else "NOT ALIGNED",
+                     "SYNTHETIC" if i["synthetic"] else "real", "; ".join(i["warnings"])] for i in scope_imports]))
+    fuel = q.fuel(vehicle_id)
+    if fuel["summary"]["fills"]:
+        s = fuel["summary"]
+        out.append(("Fuel log (hand-logged; expenditure is not economy)", "table", [["Field", "Value"],
+                    ["Fill-ups", s["fills"]], ["Distance (km)", s["distance_km"]], ["Fuel (l)", s["fuel_l"]],
+                    ["Litres per 100 km", s["l_per_100km"]], ["Spend split", fuel["decomposition"]["status"]],
+                    ["Data gaps", "; ".join(fuel["data_gaps"]) or "none"], ["Caution", fuel["caution"]]]))
+    if not session:
+        if investigation:
+            cat = q.investigation(investigation).get("category")
+            topic = {"electrical": "electrical", "fuel_expenditure": "fuel"}.get(cat)
+        else:
+            topic = "electrical" if not v["synthetic"] or q.sessions(vehicle_id, 1) else None
+        if topic:
+            gc = q.guided_check(vehicle_id, topic)
+            out += [(f"Missing evidence ({topic} guided check)", "list", gc["missing_evidence"]),
+                    (f"Suggested next checks ({topic}; parked or manual, in order)", "list",
+                     [f"{c['order']}. {c['kind']}: {c['text']}" for c in gc["next_checks"]])]
+    if include_private:
+        owner = q.owner_context(vehicle_id)
+        out.append(("Owner-reported context (OWNER-REPORTED, unverified, private)", "text",
+                    json.dumps(owner) if owner else "No owner file."))
+    return out
+
+
+def build(q: Queries, *, vehicle_id: str, investigation: str | None = None, session: str | None = None,
+          include_private: bool = False) -> dict:
+    """A report is a title plus sections; each section is (heading, kind, content).
+
+    The owner's local overlay is left out unless include_private is true; it is then labelled OWNER-REPORTED."""
     v = q.vehicle(vehicle_id)
     sec: list[tuple[str, str, object]] = []
     title = f"Vehicle report: {v['name']}"
@@ -84,6 +141,7 @@ def build(q: Queries, *, vehicle_id: str, investigation: str | None = None, sess
             ("Maintenance", "table", [["Date", "Item", "Notes"]] + [
                 [m["date"], m["title"], m["notes"] or ""] for m in q.maintenance(vehicle_id)["records"]]),
         ]
+    sec += _extras(q, v, vehicle_id, investigation, session, include_private)
     return {"title": title, "generated_at": now_iso(), "version": __version__, "synthetic": v["synthetic"],
             "disclaimer": DISCLAIMER, "sections": [{"heading": h, "kind": k, "content": c} for h, k, c in sec]}
 

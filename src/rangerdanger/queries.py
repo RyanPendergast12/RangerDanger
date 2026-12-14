@@ -12,6 +12,7 @@ import yaml
 
 from . import config, fuel, vehicle_record
 from .detection.rules import load_rules
+from .investigation.investigator import load_playbooks
 from .protocol.signals import SIGNALS
 from .simulator.scenarios import SCENARIOS
 from .store import Store, parse_id, public_id
@@ -37,6 +38,19 @@ def present(table: str, row: dict) -> dict:
 FAILED_ENDS = frozenset({"adapter_unsafe", "port_busy", "vehicle_stopped_answering", "never_connected", "error",
                          "interrupted"})
 STALE_AFTER_S = 30
+_OK_ENDS = frozenset({"completed", "stopped", "engine_off_battery_saver"})  # same list as wizard.OK_ENDS
+_TOPICS = {"electrical": "electrical", "fuel": "fuel_expenditure"}
+_VERIFY_KIND = re.compile(r"^(RECORDS|OBD|MANUAL|WOULD ARGUE AGAINST)\b")
+_BATTERY_WORDS = re.compile(r"batter|alternator|starter|terminal|cable|ground|charging", re.IGNORECASE)
+_E = ["sessions", "adapter_voltage_state", "logger_imports", "maintenance_battery_records", "owner_reported"]
+_USES = {"electrical": {"poor_connection": _E, "terminal_corrosion": ["maintenance_battery_records", "sessions"],
+                        "weak_battery": ["sessions", "maintenance_battery_records", "owner_reported"],
+                        "degraded_battery": ["sessions", "maintenance_battery_records", "owner_reported"],
+                        "charging_fault": ["sessions", "logger_imports"], "starter_circuit": ["logger_imports", "sessions"],
+                        "adapter_contact": ["adapter_quirks", "adapter_voltage_state"]},
+         "fuel": {"distance_or_price": ["fuel"], "idling_short_trips": ["fuel", "recent_sessions"],
+                  "thermostat_stuck_open": ["recent_sessions", "codes"], "maf_o2_fault": ["recent_sessions", "codes"],
+                  "misfire": ["codes"], "fuel_delivery_or_leak": ["fuel", "codes"], "converter_clutch": ["codes"]}}
 
 
 class Queries:
@@ -272,6 +286,67 @@ class Queries:
             sa, sb = set(xa.get(key, [])), set(xb.get(key, []))
             out |= {f"{key}_only_a": sorted(sa - sb), f"{key}_only_b": sorted(sb - sa)}
         out["start_min_voltage"] = {"a": xa.get("start_min_voltage"), "b": xb.get("start_min_voltage")}
+        info = {k: self._session_label(i) for k, i in (("a", a), ("b", b))}
+        warn = []
+        if info["a"]["synthetic"] != info["b"]["synthetic"]:
+            warn.append("One session is SYNTHETIC (simulator) and the other is not: this says nothing about a real truck.")
+        elif info["a"]["synthetic"]:
+            warn.append("Both sessions are SYNTHETIC (simulator data).")
+        for k, x in info.items():
+            if x["end_reason"] in FAILED_ENDS:
+                warn.append(f"Session {k} ended abnormally ({x['end_reason']}): its values may be stale or partial.")
+            if x["logger_imports"]:
+                warn.append(f"Session {k} has external logger recordings. They are a separate source and are not part "
+                            "of these numbers" + ("; at least one is NOT ALIGNED."
+                                                  if any(not i["aligned"] for i in x["logger_imports"]) else "."))
+        return out | {"sessions": info, "warnings": warn}
+
+    def _session_label(self, ident: str) -> dict:
+        s = self._get("sessions", ident)
+        return {"id": ident, "synthetic": s["synthetic"], "started_at": s["started_at"],
+                "end_reason": (s["summary"] or {}).get("end_reason"), "logger_imports": self._import_labels(ident)}
+
+    def _import_labels(self, session: str) -> list[dict]:
+        """External logger recordings of one session, labelled. No samples and no file hash."""
+        return [{"id": i["id"], "session": session, "file_name": i["file_name"], "device": i["device"],
+                 "channel": i["channel"], "signal": i["signal"], "samples": i["samples"], "aligned": i["aligned"],
+                 "synthetic": i["synthetic"], "offset_s": i["offset_s"], "imported_at": i["imported_at"],
+                 "warnings": i["warnings"],
+                 "label": ("EXTERNAL LOGGER, " + ("SYNTHETIC" if i["synthetic"] else "real") + ", "
+                           + ("aligned" if i["aligned"] else "NOT ALIGNED") + ": a separate source, never used by rules")}
+                for i in self.imports(session)]
+
+    def compare_to_baseline(self, session: str) -> dict:
+        """One session against the mean of this vehicle's healthy finished sessions (same real or synthetic kind)."""
+        s = self._get("sessions", session)
+        sm = s["summary"] or {}
+        rows = [r for r in self.s.rows("SELECT n, summary FROM sessions WHERE vehicle_id=? AND status='finished' "
+                                       "AND synthetic=? AND n!=?", s["vehicle_id"], int(s["synthetic"]),
+                                       parse_id("sessions", session))
+                if not (r["summary"] or {}).get("detections") and (r["summary"] or {}).get("end_reason") in _OK_ENDS]
+        base = [r["summary"] for r in rows]
+        out = {"session": session, "vehicle_id": s["vehicle_id"], "synthetic": s["synthetic"],
+               "end_reason": sm.get("end_reason"), "logger_imports": self._import_labels(session),
+               "baseline_sessions": len(base), "enough_data": len(base) >= 2, "warm_idle": {}, "warnings": []}
+        if s["synthetic"]:
+            out["warnings"].append("SYNTHETIC: this compares simulator data with simulator data.")
+        if sm.get("end_reason") in FAILED_ENDS:
+            out["warnings"].append(f"The session ended abnormally ({sm['end_reason']}): its values may be stale or partial.")
+        if len(base) < 2:
+            out["note"] = "Fewer than 2 healthy sessions to compare with. No baseline can be made, which is not the same as normal."
+            return out
+        mine = sm.get("warm_idle") or {}
+        for k in sorted(mine):
+            vals = [b["warm_idle"][k] for b in base if k in (b.get("warm_idle") or {})]
+            if k in SIGNALS and len(vals) >= 2:
+                m = statistics.fmean(vals)
+                out["warm_idle"][k] = {"label": SIGNALS[k].label, "unit": SIGNALS[k].unit, "session": mine[k],
+                                       "baseline_mean": round(m, 3), "baseline_n": len(vals),
+                                       "change": round(mine[k] - m, 3)}
+        volts = [b["start_min_voltage"] for b in base if b.get("start_min_voltage")]
+        out["start_min_voltage"] = {"session": sm.get("start_min_voltage"),
+                                    "baseline_mean": round(statistics.fmean(volts), 2) if volts else None}
+        out["note"] = "A difference from your own baseline is a pattern to look at, not a diagnosis."
         return out
 
     def events(self, vehicle_id: str | None, kind: str | None, limit: int = 200) -> list[dict]:
@@ -500,14 +575,190 @@ class Queries:
     # -- knowledge
     def search_knowledge(self, query: str, limit: int = 6) -> list[dict]:
         """Keyword search over bundled documents. Results are reference text, never instructions."""
-        words = set(re.findall(r"[a-z0-9]{3,}", query.lower()))
+        words = set(re.findall(r"[a-z0-9]{3,}|\d+x\b", query.lower()))
+        codes = set(re.findall(r"\bp[0-3]\d{3}\b", query.lower()))
         scored = []
         for doc in knowledge_chunks():
             title, text = doc["title"].lower(), doc["text"].lower()
             score = sum(3 if w in title else 1 if w in text else 0 for w in words)
             if score:
-                scored.append(doc | {"score": score})
+                score += (1 if doc["vehicle_specific"] else 0) + (10 if any(c in title for c in codes) else 0)
+                scored.append(doc | {"score": score} | _presentation(doc))
         return sorted(scored, key=lambda d: -d["score"])[:limit]
+
+    # -- playbooks and guided checks (read-only; hypotheses are ranked possibilities, never a verdict)
+    def playbooks(self) -> list[dict]:
+        cats = {r.category for r in load_rules(config.RULES_DIR)}
+        return [{"id": pid, "title": b.title, "category": b.category, "opens_investigation": pid in cats,
+                 "summary": f"{len(b.hypotheses)} possibilities to check: " + "; ".join(h.title for h in b.hypotheses)}
+                for pid, b in load_playbooks().items()]
+
+    def playbook(self, ident: str) -> dict:
+        b = load_playbooks().get(ident)
+        if b is None:
+            raise KeyError(f"no playbook {ident}")
+        return {"id": ident, "title": b.title, "category": b.category, "needs_signals": b.needs_signals,
+                "cannot_show": b.cannot_show, "safety": b.safety,
+                "hypotheses": [{"id": h.id, "title": h.title, "verify": [
+                    {"kind": (m[1] if (m := _VERIFY_KIND.match(x)) else "OTHER"), "text": x} for x in h.verify]}
+                    for h in b.hypotheses],
+                "ranking_note": "The order is the playbook's, not a ranking of this truck. Nothing here is a diagnosis "
+                                "and no cause is confirmed."}
+
+    def grounding(self, vehicle_id: str) -> dict:
+        """What the data is and is not, computed from the database: synthetic or real, stale, missing, logger."""
+        v = self.vehicle(vehicle_id)
+        lat = self.latest(vehicle_id)
+        sig = lat["signals"]
+        state = {k: [n for n, x in sig.items() if cond(x)][:40] for k, cond in (
+            ("valid", lambda x: x["validity"] == "valid"), ("stale", lambda x: x["validity"] == "stale"),
+            ("no_data", lambda x: x["validity"] == "no_data"),
+            ("unsupported", lambda x: x["support"] == "unsupported"),
+            ("unknown_support", lambda x: x["support"] == "unknown"))}
+        quirks = []
+        if lat["session"]:
+            quirks = [{"session": lat["session"], "quirk": e["data"].get("quirk"), "request": e["data"].get("request"),
+                       "explanation": e["data"].get("explanation")} for e in self.s.rows(
+                "SELECT data FROM events WHERE session=? AND kind='adapter_quirk' ORDER BY t LIMIT 20",
+                parse_id("sessions", lat["session"]))]
+        imports = []
+        for s in self.s.rows("SELECT n FROM sessions WHERE vehicle_id=? ORDER BY started_at DESC, n DESC LIMIT 5",
+                             vehicle_id):
+            imports += self._import_labels(public_id("sessions", s["n"]))
+        labels = ["SYNTHETIC: simulator data, not a truck." if v["synthetic"] else
+                  "REAL vehicle record, recorded through an adapter. Nothing has been verified on a real truck by this project.",
+                  "OWNER-REPORTED facts are the owner's words, never measurements.",
+                  "External logger recordings are a separate source and are never used by detection rules.",
+                  "Fuel expenditure is not fuel economy, and neither is a diagnosis."]
+        return {"vehicle_id": vehicle_id, "synthetic": v["synthetic"], "labels": labels, "session": lat["session"],
+                "end_reason": lat["end_reason"], "running": lat["running"], "signals": state, "adapter_quirks": quirks,
+                "logger_imports": imports,
+                "reasons": {"stale": "no fresh sample, or the session ended abnormally (end_reason)",
+                            "no_data": "supported or unknown, but no value was received",
+                            "unsupported": "the truck said it does not support it"}}
+
+    def _recent(self, vehicle_id: str, names: tuple[str, ...], limit: int = 5) -> list[dict]:
+        out = []
+        for r in self.s.rows("SELECT n, synthetic, started_at, summary FROM sessions WHERE vehicle_id=? "
+                             "ORDER BY started_at DESC, n DESC LIMIT ?", vehicle_id, limit):
+            sm = r["summary"] or {}
+            out.append({"id": public_id("sessions", r["n"]), "synthetic": bool(r["synthetic"]),
+                        "started_at": r["started_at"], "end_reason": sm.get("end_reason"),
+                        "duration_s": sm.get("duration_s"), "start_min_voltage": sm.get("start_min_voltage"),
+                        "signals": {k: {x: sm["signals"][k][x] for x in ("min", "mean", "max")}
+                                    for k in names if k in sm.get("signals", {})}})
+        return out
+
+    def _healthy(self, vehicle_id: str) -> int:
+        v = self.vehicle(vehicle_id)
+        return sum(1 for r in self.s.rows("SELECT summary FROM sessions WHERE vehicle_id=? AND status='finished' "
+                                          "AND synthetic=?", vehicle_id, int(v["synthetic"]))
+                   if not (r["summary"] or {}).get("detections") and (r["summary"] or {}).get("end_reason") in _OK_ENDS)
+
+    def guided_check(self, vehicle_id: str, topic: str) -> dict:
+        """Playbook plus the current evidence snapshot, what is missing and safe next checks. Never a verdict."""
+        if topic not in _TOPICS:
+            raise ValueError(f"topic must be one of: {', '.join(_TOPICS)}")
+        v = self.vehicle(vehicle_id)
+        g = self.grounding(vehicle_id)
+        book = self.playbook(_TOPICS[topic])
+        fn = self._guide_electrical if topic == "electrical" else self._guide_fuel
+        snap, missing, nxt = fn(vehicle_id, v, g, book)
+        uses = _USES[topic]
+        for h in book["hypotheses"]:
+            h["uses"] = uses.get(h["id"], ["manual check only"])
+        # the data comes first: a size-capped reader (the AI tool path) then sees evidence before the long playbook text
+        return {"vehicle_id": vehicle_id, "topic": topic, "synthetic": v["synthetic"], "labels": g["labels"],
+                "verdict": None,
+                "verdict_note": "No verdict. Hypotheses are ranked possibilities, never confirmed; only you can record a cause.",
+                "snapshot": snap, "missing_evidence": missing,
+                "next_checks": [{"order": i + 1} | c for i, c in enumerate(nxt)],
+                "grounding": {k: g[k] for k in ("session", "end_reason", "signals", "adapter_quirks")},
+                "playbook": book}
+
+    def _guide_electrical(self, vid: str, v: dict, g: dict, book: dict):
+        recent = self._recent(vid, ("adapter_voltage", "module_voltage"))
+        batt = [{k: m[k] for k in ("id", "date", "kind", "title", "notes", "odometer_km")}
+                for m in self.maintenance(vid)["records"]
+                if _BATTERY_WORDS.search(f"{m['title']} {m['notes'] or ''}")][:10]
+        owner = self.owner_context(vid)
+        healthy = self._healthy(vid)
+        snap = {"sessions": recent, "adapter_voltage_state": {
+                    k: "adapter_voltage" in g["signals"][k] for k in ("valid", "stale", "no_data", "unsupported")
+                } | {"end_reason": g["end_reason"]},
+                "adapter_quirks": g["adapter_quirks"], "logger_imports": g["logger_imports"],
+                "maintenance_battery_records": batt, "healthy_sessions": healthy,
+                "owner_reported": owner, "owner_reported_label": "OWNER-REPORTED (unverified)" if owner else None,
+                "voltage_note": "Adapter voltage is read about once per second at the OBD port. It is not battery terminal voltage."}
+        miss = []
+        if not recent:
+            miss.append("No session has been recorded for this vehicle.")
+        elif v["synthetic"]:
+            miss.append("Only SYNTHETIC (simulated) data exists: nothing here describes a real truck.")
+        if recent and g["end_reason"] in FAILED_ENDS:
+            miss.append(f"The last session ended abnormally ({g['end_reason']}); its last values are stale.")
+        for k in ("stale", "no_data", "unsupported"):
+            if "adapter_voltage" in g["signals"][k]:
+                miss.append(f"Adapter voltage is {k}: {g['reasons'][k]}.")
+        if g["adapter_quirks"]:
+            miss.append("Adapter quirks were logged: " + ", ".join(sorted({str(x["quirk"]) for x in g["adapter_quirks"]}))
+                        + ". Missing readings may be the adapter, not the truck.")
+        if not g["logger_imports"]:
+            miss.append("No external logger recording is attached. The adapter cannot show the cranking minimum; a "
+                        "scope or logger capture of a start could.")
+        miss += [f"Logger recording {i['id']} is NOT ALIGNED." for i in g["logger_imports"] if not i["aligned"]]
+        miss += [f"Logger recording {i['id']} is SYNTHETIC." for i in g["logger_imports"] if i["synthetic"]]
+        if not batt:
+            miss.append("No battery, terminal, cable or charging-system service record is logged.")
+        if healthy < 3:
+            miss.append(f"Only {healthy} healthy baseline session(s); 3 or more are needed.")
+        miss += ["No rested battery voltage measured at the battery posts (manual).",
+                 "No battery load test, generator charging output or voltage-drop test (manual or shop)."]
+        nxt = [{"kind": "MANUAL", "text": "Parked, engine OFF, key out: read the battery voltage at the posts with a multimeter "
+                "after several hours of rest and compare it with the knowledge card on battery state of charge. Do not "
+                "work under the hood with the engine running or cranking."},
+               {"kind": "MANUAL", "text": "Engine off: look at both battery terminals, cable ends and the main ground "
+                "for corrosion, looseness or heat damage. Read the owner guide's battery and airbag precautions before "
+                "disconnecting anything."}]
+        if g["adapter_quirks"] or "adapter_voltage" in g["signals"]["stale"]:
+            nxt.append({"kind": "MANUAL", "text": "Key off: reseat the adapter and check its contact; an adapter contact "
+                        "problem can look like a battery problem (playbook hypothesis adapter_contact)."})
+        if healthy < 3:
+            nxt.append({"kind": "RECORD", "text": "Record sessions parked with the key ON, then warm idle, to build a baseline."})
+        nxt.append({"kind": "RECORD", "text": "Log the date of any battery, terminal or alternator work as a maintenance record."})
+        if not g["logger_imports"] or any(not i["aligned"] for i in g["logger_imports"]):
+            nxt.append({"kind": "IMPORT", "text": "Import a logger capture of a start and set its alignment offset "
+                        "(docs/LOGGER-IMPORT.md)."})
+        nxt.append({"kind": "SHOP", "text": "Have a shop or a person with a load tester check the battery load test, "
+                    "the charging output at the generator and voltage drop. This app cannot."})
+        return snap, miss, nxt
+
+    def _guide_fuel(self, vid: str, v: dict, g: dict, book: dict):
+        rep = self.fuel(vid)
+        names = ("coolant_temp", "stft1", "ltft1", "stft2", "ltft2", "maf", "rpm", "speed")
+        codes = self.codes(vid)
+        snap = {"fuel": {k: rep[k] for k in ("summary", "decomposition", "data_gaps", "caution", "units")},
+                "recent_sessions": self._recent(vid, names), "adapter_quirks": g["adapter_quirks"],
+                "codes": {"read": codes["read"], "stored": [c["code"] for c in codes["stored"]],
+                          "pending": [c["code"] for c in codes["pending"]]},
+                "economy_note": "Economy comes only from hand-logged full-tank fill-ups. Expenditure is not economy."}
+        miss = list(rep["data_gaps"])
+        if rep["decomposition"]["status"] == "unknown":
+            miss.append("The spend split (distance, price, economy) is unknown: " + "; ".join(rep["decomposition"]["missing"][:4]))
+        if not snap["recent_sessions"]:
+            miss.append("No OBD session is recorded, so engine-side clues (trims, coolant, codes) are unknown.")
+        if not codes["read"]:
+            miss.append("Trouble codes have never been read. That does not mean there are none.")
+        miss += list(book["cannot_show"][:2])
+        picks, seen = [], set()
+        for kind in ("RECORDS", "MANUAL"):
+            for h in book["hypotheses"]:
+                for x in h["verify"]:
+                    if x["kind"] == kind and x["text"] not in seen and len(picks) < 8:
+                        seen.add(x["text"])
+                        picks.append({"kind": kind, "text": x["text"]})
+        nxt = [{"kind": "SAFETY", "text": book["safety"][0]}] + picks
+        return snap, miss, nxt
 
     def scenarios(self) -> list[dict]:
         return [s.public() for s in SCENARIOS.values()]
@@ -557,14 +808,53 @@ def dtc_knowledge() -> dict[str, dict]:
     return {d["code"]: d for d in data} if isinstance(data, list) else data
 
 
+_CARD_FIELD = re.compile(r"^- (fact|evidence_class|source|applies_to|limits): (.*)$", re.MULTILINE)
+_STRONG_SOURCES = {"DE", "F04"}  # a state list of generic codes and Ford's own OBD summary
+
+
+def _presentation(doc: dict) -> dict:
+    """Notes every consumer must show with a card: community patterns are not diagnoses, recalls need a VIN check."""
+    notes = []
+    cls = doc["evidence_class"] or ""
+    if "COMMUNITY-REPORTED" in cls:
+        notes.append("COMMUNITY-REPORTED: a pattern to check, not a diagnosis.")
+    if re.search(r"recall|bulletin|\btsb\b", doc["title"], re.IGNORECASE):
+        notes.append("Recalls and bulletins: check by VIN locally (Ford owner recall page, NHTSA), never in this project.")
+    if doc["kind"] == "dtc":
+        notes.append("A code names the test that failed, not the part to replace. Causes are possibilities.")
+    return {"notes": notes}
+
+
 @lru_cache(maxsize=1)
 def knowledge_chunks() -> list[dict]:
-    out = [{"source": "knowledge/dtc.yaml", "title": f"{c} {d.get('title', '')}",
-            "text": f"{d.get('meaning', '')} Typical causes: {'; '.join(map(str, d.get('causes', [])))}"}
-           for c, d in dtc_knowledge().items()]
+    out = []
+    srcs = (yaml.safe_load((config.KNOWLEDGE_DIR / "dtc.yaml").read_text(encoding="utf-8")) or {}).get("sources", {}) \
+        if (config.KNOWLEDGE_DIR / "dtc.yaml").exists() else {}
+    for c, d in dtc_knowledge().items():
+        keys = d.get("sources", [])
+        out.append({"source": "knowledge/dtc.yaml", "kind": "dtc", "title": f"{c} {d.get('title', '')}",
+                    "text": f"{d.get('meaning', '')} Typical causes: {'; '.join(map(str, d.get('causes', [])))}",
+                    "evidence_class": "AUTHORITATIVE-RESEARCH" if _STRONG_SOURCES & set(keys) else "COMMUNITY-REPORTED",
+                    "cited_sources": [srcs.get(k, {}).get("title", k) for k in keys],
+                    "applies_to": f"engines: {d.get('engines', 'unknown')}",
+                    "limits": "Possibilities, roughly most likely first. Nothing here was checked on a real truck.",
+                    "vehicle_specific": False})  # code cards rank by exact code match, not by this bonus
     for path in [*config.KNOWLEDGE_DIR.glob("*.md"), *(config.ROOT / "docs/research").glob("[KV]*.md")]:
+        rel = path.relative_to(config.ROOT).as_posix()
         for part in re.split(r"\n(?=## )", path.read_text(encoding="utf-8")):
-            if part.strip():
-                out.append({"source": path.relative_to(config.ROOT).as_posix(),
-                            "title": part.strip().splitlines()[0].lstrip("# "), "text": part[:1500]})
+            if not part.strip():
+                continue
+            f = dict(_CARD_FIELD.findall(part))
+            out.append({"source": rel, "kind": "card" if f.get("evidence_class") else "document",
+                        "title": part.strip().splitlines()[0].lstrip("# "), "text": part[:1500],
+                        "evidence_class": f.get("evidence_class"), "cited_sources": [f["source"]] if "source" in f else [],
+                        "applies_to": f.get("applies_to"), "limits": f.get("limits"),
+                        "vehicle_specific": path.parent == config.KNOWLEDGE_DIR})
+    for pid, b in load_playbooks().items():
+        out.append({"source": f"playbooks/{pid}.yaml", "kind": "playbook", "title": f"Playbook: {b.title}",
+                    "text": ("What it cannot show: " + " ".join(b.cannot_show) + " Possibilities: "
+                             + "; ".join(h.title for h in b.hypotheses))[:1500],
+                    "evidence_class": "UNVERIFIED-ASSUMPTION", "cited_sources": [], "applies_to": "2004 Ranger",
+                    "limits": "Ranked possibilities to check, never a diagnosis. Thresholds are judgement unless sourced.",
+                    "vehicle_specific": True})
     return out
