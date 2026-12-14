@@ -1,43 +1,108 @@
 category: electrical
-title: Electrical supply and charging
+title: Electrical supply, charging and intermittent no-start
 needs_signals: [adapter_voltage, module_voltage]
+# Differential for "intermittent electrical" and "no-crank or no-start" complaints. Every verify line starts with the evidence
+# source it uses: OBD (adapter telemetry, read once per second at OBD pin 16), LOGGER (the separate fast logger on the battery
+# posts, imported by CLI, never used by a rule), MANUAL (a check by a person), or WOULD ARGUE AGAINST (what contradicts it).
+# Numbers in the lines are generic published guidance, not Ranger specifications, unless stated. See
+# docs/research/RANGER-3.0-DIAGNOSTICS.md section 5 and docs/research/ranger-3.0-reference.yaml (REF-ELEC-*).
 safety:
-  - Some checks need a running engine. Run it only outdoors, because exhaust contains carbon monoxide. Keep hands, hair and clothing away from belts and the fan.
-  - Park on level ground, apply the parking brake, switch the engine off and remove the key.
-  - Batteries give off explosive gas. Keep sparks and flames away, wear eye protection, and remove the negative cable first and refit it last.
+  - Some checks need a running engine. Run it only outdoors, because exhaust contains carbon monoxide. Keep hands, hair and clothing away from belts and the fan. Do not work under the hood with the engine running or cranking; have a shop do any test that needs cranking.
+  - Park on level ground, apply the parking brake, switch the engine off and remove the key before touching the battery or cables.
+  - Batteries give off explosive gas. Keep sparks and flames away, wear eye protection, and remove the negative cable first and refit it last. Do not short the terminals with tools or jewellery.
+  - Disconnecting the battery can reset the radio, idle learning and readiness monitors. Follow the owner guide before working near airbag parts after the battery is disconnected, and do not probe or test airbag circuits.
+  - Never bypass a starter or neutral-safety interlock to make the truck start.
 cannot_show:
-  - The true cranking minimum. The adapter samples about once per second, and a cranking dip lasts a fraction of that. A fast voltage logger on the battery is needed.
-  - Voltage at the battery posts. The reading is taken at the OBD port, so drops in cables and connections are included.
-  - Whether a terminal is corroded. Only a visual check and a voltage-drop test can establish that.
+  - The true cranking minimum. The adapter samples about once per second and a cranking dip lasts a fraction of that. A fast logger on the battery posts is needed.
+  - Voltage at the battery posts. The adapter reads OBD pin 16 behind a fuse, so the reading includes drops in wiring and connections. It is not battery terminal voltage.
+  - Battery health or state of charge. Adapter voltage cannot diagnose either. Only a rested meter reading at the posts and a load test can.
+  - Whether a terminal is corroded or loose. Adapter voltage cannot show it. Only a visual check and a voltage-drop test can establish that.
+  - Starter current, parasitic draw and ground resistance. None of these is a standard OBD value.
+  - The external logger recording. It is a separate evidence source for a person to read. No finding, score or rule uses it.
 hypotheses:
   - id: poor_connection
-    title: Poor battery, ground or power cable connection
-    prior: 0.30
+    title: Loose or high-resistance battery or power cable connection
+    prior: 0.20
     supports:
-      - {because: Voltage fell suddenly and then recovered, weight: 0.25, rules: [RD-ELEC-004]}
+      - {because: Voltage fell suddenly and then recovered (consistent with a connection fault but not proof of one), weight: 0.25, rules: [RD-ELEC-004]}
       - {because: The same dips return in separate sessions, weight: 0.15, recurs: 2}
       - {because: The adapter lost power or the link recovered after dropping, weight: 0.15, rules: [RD-COMM-002]}
       - {because: Readiness was reset as if the battery had been disconnected, weight: 0.10, rules: [RD-EMIS-002]}
     contradicts:
       - {because: Voltage stayed low steadily instead of dipping, weight: 0.15, rules: [RD-ELEC-007, RD-ELEC-001]}
     verify:
-      - Look at both battery terminals for white or green corrosion, and check that neither clamp can be turned by hand.
-      - Follow the negative cable to the body and engine and check that each ground is clean and tight.
-      - Ask a shop for a voltage-drop test of both battery cables while cranking.
-  - id: weak_battery
-    title: Weak or discharged battery
-    prior: 0.25
+      - "MANUAL: with the engine off and the key out, check that neither battery clamp can be turned or lifted by hand, and that the cable ends and the engine and body grounds are clean and tight. Do not wiggle cables with the engine running."
+      - "MANUAL: ask a shop for voltage-drop tests of the positive cable and the ground side while cranking. Published guidance (trade and tool-maker, not a Ranger spec): about 0.3 V or less on the positive side, about 0.2 V or less on the ground side, and under 0.1 V good and over 0.4 V high across a single connection."
+      - "OBD: sudden dips, adapter power loss or link drops make this more likely; steady voltage does not exclude it, because a dip can last less than one sample."
+      - "LOGGER: a fast recording at the battery posts during a crank shows whether the dip is at the posts (battery or terminals) or only at the OBD port (downstream wiring). Read it by eye; nothing in the app scores it."
+      - "WOULD ARGUE AGAINST: a clean, tight set of connections and voltage-drop readings within the limits above while the fault is happening."
+  - id: terminal_corrosion
+    title: Corrosion or contamination at the battery terminals
+    prior: 0.12
     supports:
-      - {because: Voltage was low before the engine started, weight: 0.30, rules: [RD-ELEC-003]}
+      - {because: Voltage dipped suddenly and recovered; this is consistent with an intermittent contact but not specific to corrosion, weight: 0.10, rules: [RD-ELEC-004]}
+      - {because: The same dips return in separate sessions, weight: 0.10, recurs: 2}
+    contradicts:
+      - {because: Voltage stayed low steadily instead of dipping, weight: 0.10, rules: [RD-ELEC-007, RD-ELEC-001]}
+    verify:
+      - "MANUAL: with the engine off, look at both terminals and clamps for white, green or crusty deposits, and for a clamp that has been cleaned recently. A mechanic's earlier attribution of a past episode to corrosion is a lead to recheck, not a finding."
+      - "MANUAL: a voltage-drop test across each clamp-to-post joint while a shop cranks the engine (above 0.4 V across one connection is high resistance in trade guidance). Corrosion hides under the clamp, so a clean-looking terminal does not clear it."
+      - "OBD: cannot show corrosion. Adapter voltage cannot tell a corroded terminal from a weak battery or a loose clamp."
+      - "LOGGER: a dip at the posts that is deeper at the clamp than at the post itself supports a contact problem; a flat dip on both supports the battery. Interpretation is by a person."
+      - "WOULD ARGUE AGAINST: low voltage drop across both joints during cranking, and clean metal under the clamps."
+  - id: ground_resistance
+    title: High resistance in a ground cable (battery to body or engine)
+    prior: 0.10
+    supports:
+      - {because: Voltage dipped suddenly and recovered; this is consistent with an intermittent ground but not specific to it, weight: 0.08, rules: [RD-ELEC-004]}
+      - {because: The adapter lost power or the link recovered after dropping, weight: 0.10, rules: [RD-COMM-002]}
+    contradicts: []
+    verify:
+      - "MANUAL: with the engine off, inspect the negative cable ends, the engine-to-body ground strap and the body ground points for corrosion, looseness or a frayed strap."
+      - "MANUAL: have a shop measure the ground-side voltage drop while cranking (published guidance: about 0.2 V or less; the 0.5 V often quoted is a total for the whole circuit, not a ground limit)."
+      - "OBD: cannot show it. Odd gauge behaviour, flickering lights or intermittent module resets are clues a person notices, not adapter data."
+      - "WOULD ARGUE AGAINST: a ground-side drop at or under the limit during cranking."
+  - id: weak_battery
+    title: Discharged battery (low state of charge, including key-off drain)
+    prior: 0.12
+    supports:
+      - {because: Voltage was low before the engine started (read at the OBD port and not the posts), weight: 0.30, rules: [RD-ELEC-003]}
       - {because: The PCM stored a system voltage code, weight: 0.10, dtc: "P056[0-3]"}
     contradicts:
       - {because: Voltage before starting was not low, weight: 0.10, stat: {signal: adapter_voltage, stat: mean, op: ">", value: 13.4}}
     verify:
-      - Measure the battery with a multimeter after the truck has rested for several hours.
-      - Have the battery load-tested. Many parts stores do this free of charge.
+      - "MANUAL: after the truck has rested several hours with everything off, measure the battery posts with a multimeter. Flooded battery at about 26.7 C (80 F): 12.65 V is about 100 %, 12.45 V about 75 %, 12.24 V about 50 %, 12.06 V about 25 %, 11.89 V discharged (a battery maker's table; makers differ by about 0.05 V and cold lowers the readings)."
+      - "MANUAL: charge the battery fully with a proper charger, rest it, and retest. A battery that will not hold the charge points to the next hypothesis, not to this one."
+      - "MANUAL: for key-off drain, a shop or a person with an in-series ammeter measures draw after the modules sleep (about 30 minutes). The common figure is under 50 mA; some makers accept 70 to 85 mA. Do not open the hood or disconnect cables with the engine running."
+      - "OBD: a low resting reading at the port is a hint only, because the port is behind a fuse and the truck may have key-on loads. It cannot give state of charge."
+      - "WOULD ARGUE AGAINST: a rested post voltage of about 12.6 V or more."
+  - id: degraded_battery
+    title: Degraded battery (fails under load, may rest normally)
+    prior: 0.10
+    supports:
+      - {because: The PCM stored a system voltage code, weight: 0.05, dtc: "P056[0-3]"}
+    contradicts:
+      - {because: Voltage was normal while running and no dips were seen, weight: 0.05, stat: {signal: adapter_voltage, stat: min, op: ">", value: 12.8}}
+    verify:
+      - "MANUAL: a load test on a fully charged battery: draw half of the battery's rated CCA for 15 seconds at about 21 C (70 F); the voltage should stay at or above 9.6 V (one battery maker's published rule; another quotes 9.7 V; colder lowers the pass voltage by about 0.1 V per 10 F). Example: a battery labelled 590 CCA is loaded at 295 A. Parts stores often do this free of charge; it uses a heavy-current tester, so do not improvise one."
+      - "MANUAL: read the battery label for its rated CCA and date code; an old battery can rest normally and still fail the load test."
+      - "OBD: a battery that rests normally after charging but falls fast during a start cannot be seen at one sample per second."
+      - "LOGGER: the crank recording at the posts shows the cranking minimum directly. A minimum near or below about 9.6 V at about 21 C is a rule of thumb for a weak battery or high-resistance path, not a Ranger specification."
+      - "WOULD ARGUE AGAINST: a pass on the load test and a cranking minimum well above 9.6 V with low voltage drop on the cables."
+  - id: starter_circuit
+    title: Starter, solenoid or starter circuit fault
+    prior: 0.08
+    supports: []
+    contradicts: []
+    verify:
+      - "MANUAL: note exactly what happens when the key is turned: single click, rapid clicking, nothing, or slow cranking. Rapid clicking points to low voltage at the solenoid (battery or connections); a single click with good voltage drop points further along (solenoid, starter, or an interlock). This is a clue for a technician, not a diagnosis."
+      - "MANUAL: a shop measures starter current and voltage drop on the starter feed and ground during cranking. No Ranger starter-current figure was found: high current with low voltage points to starter or engine drag, low current with low voltage points to the battery or connections (generic guidance)."
+      - "OBD: little or nothing. The voltage may sag for only one or two seconds."
+      - "LOGGER: amps and volts during a crank are the evidence here if the logger has a current channel; otherwise voltage alone cannot separate starter from battery."
+      - "WOULD ARGUE AGAINST: normal starter current, small voltage drop on the feed and ground, and a crank speed that is normal."
   - id: charging_fault
     title: Alternator, belt or charging circuit fault
-    prior: 0.20
+    prior: 0.06
     supports:
       - {because: Voltage while running was at or below resting level, weight: 0.40, rules: [RD-ELEC-007]}
       - {because: Charging voltage was low, weight: 0.25, rules: [RD-ELEC-001]}
@@ -45,16 +110,20 @@ hypotheses:
     contradicts:
       - {because: Average voltage was in the normal charging range, weight: 0.15, stat: {signal: adapter_voltage, stat: mean, op: ">", value: 13.4}}
     verify:
-      - With the engine off, check the drive belt for wear and tension.
-      - Check whether the battery warning lamp lights with the key on and goes out after starting.
-      - Measure voltage at the battery with a multimeter at idle. Ford gives 13-15 V with the engine running.
+      - "MANUAL: with the engine off, check the drive belt for wear and tension, and check that the battery warning lamp lights with the key on and goes out after starting."
+      - "MANUAL: a shop measures voltage at the battery at idle and at about 2000 rpm. Ford's no-load check for this engine is 13.0 to 15.0 V at 2000 rpm, measured at the generator output. The charging regulator is inside the generator, not controlled by the PCM."
+      - "OBD: running voltage at the port at or below resting level, or above about 15 V, supports it. Voltage in the normal range makes it less likely but cannot rule out a weak diode or ripple."
+      - "LOGGER: ripple and the shape of the charging voltage need a fast scope, not the adapter."
+      - "WOULD ARGUE AGAINST: steady 13.5 to 14.5 V while running at the posts, and a battery that stays charged."
   - id: adapter_contact
-    title: Loose OBD adapter or inaccurate adapter reading
-    prior: 0.15
+    title: Communication interruption (loose OBD adapter or inaccurate adapter reading)
+    prior: 0.12
     supports:
       - {because: The link dropped and recovered, weight: 0.15, rules: [RD-COMM-002, RD-COMM-001]}
     contradicts:
       - {because: The PCM itself stored a voltage code, weight: 0.10, dtc: "P056[0-3]"}
     verify:
-      - Reseat the adapter and repeat the recording without an extension cable.
-      - Compare the adapter voltage with a multimeter at the battery while the truck is parked.
+      - "MANUAL: reseat the adapter and repeat the recording without an extension cable. Adapter voltage has a typical error of about 2 %, so compare it with a multimeter at the battery while parked."
+      - "OBD: link drops without a matching voltage dip point to the adapter, its cable or the OBD port rather than the battery."
+      - "LOGGER: a clean voltage at the posts while the adapter drops out shows the supply is not the cause."
+      - "WOULD ARGUE AGAINST: dips that also appear on the external logger at the battery posts."

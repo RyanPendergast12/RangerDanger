@@ -27,3 +27,7 @@ playwright-report/
 # Scratch
 /try.py
 .playwright-mcp/
+
+# Owner-specific vehicle overlay (real file). The synthetic *.local.example.yaml is committed.
+vehicle-profiles/**/*.local.yaml
+data/vehicle-local/

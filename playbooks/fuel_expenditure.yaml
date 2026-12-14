@@ -1,0 +1,127 @@
+category: fuel_expenditure
+title: Fuel spend went up
+needs_signals: [stft1, ltft1, stft2, ltft2, maf, coolant_temp, rpm, speed]
+# Reference playbook for a rise in fuel spending. No detection rule uses the category "fuel_expenditure", so nothing opens an
+# investigation from it by itself: it is for a person, the assistant or the fuel report to read. It follows the split in
+# docs/FUEL-TRACKING.md: spend = distance x price per litre x litres per km. Expenditure alone cannot diagnose a fault.
+# Every verify line starts with where the evidence is: RECORDS (fill-ups and odometer), OBD (adapter data), MANUAL (a check
+# by a person), or WOULD ARGUE AGAINST (what contradicts it). Nothing here is an invented mpg: EPA ratings are context only.
+safety:
+  - A fuel smell, a wet patch under the truck or a visible leak is a safety issue first. Stop driving, keep sparks and flames away, and have it inspected before anything else in this list. No OBD signal can detect an external fuel leak.
+  - Some checks need a running engine. Run it only outdoors, because exhaust contains carbon monoxide. Keep hands, hair and clothing away from belts and the fan.
+  - Park on level ground, apply the parking brake and switch the engine off before checking tyres, brakes or wheels. Do not touch hot brake or exhaust parts.
+cannot_show:
+  - Why spending changed. Spending depends on distance, price and economy; the fill-up records can separate the three but not explain economy.
+  - An external fuel leak, a leaking injector seal outside the engine, or fuel that did not go into this truck (another vehicle, a second card, a larger fill). None is an OBD value.
+  - Fuel use measured by the truck. Nothing in the app reads a fuel-rate value; economy comes only from hand-logged full-tank fill-ups.
+  - A 6x rise is not explained by a mild engine fault. In the research's illustrative arithmetic (assumed 3.50 USD per gallon, illustrative only), 50 USD is about 14 gallons and 300 USD about 86 gallons; at the EPA combined 16 mpg (fueleconomy.gov ID 20054, 3.0L 4WD automatic) that is roughly 230 versus 1,370 miles. A mild fault changes mpg by tens of percent, and price changes add perhaps 1.5x, so most of a 6x rise must come from distance, idling, a leak or the records themselves.
+  - Real-world economy. EPA ratings (ID 20054 automatic 15 city, 18 highway, 16 combined; ID 20055 manual 15, 19, 17) are lab ratings for context only and the app does not alert on them.
+hypotheses:
+  - id: distance_or_price
+    title: More driving or a higher price, not a worse truck
+    prior: 0.30
+    supports: []
+    contradicts: []
+    verify:
+      - "RECORDS: decide first which of the three factors moved. Compare two months of full-tank fill-ups: the odometer change (distance), the price per litre or gallon, and litres per 100 km (or mpg). The fuel report's spend split does this once two months of continuous full-tank data exist; if it says unknown, log the missing fill-ups first."
+      - "RECORDS: if distance rose in step with spend and economy is unchanged, the truck is behaving as before. Stop here; there is nothing to diagnose."
+      - "RECORDS: if the price per unit rose and the volume did not, the bill rose because of price. Compare with the weekly US average (EIA) only as context; local prices differ."
+      - "RECORDS: check the log itself. A second vehicle, a missed fill-up, a typo in the odometer or a partial fill marked full all change the numbers. Entries flagged suspect (under 2 or over 60 mpg) deserve a look first."
+      - "WOULD ARGUE AGAINST: litres per 100 km rose clearly between two matched full-tank intervals while distance was flat. Then continue with the causes below."
+  - id: idling_short_trips
+    title: Idling, short trips or many cold starts
+    prior: 0.14
+    supports: []
+    contradicts: []
+    verify:
+      - "RECORDS: many fill-ups with few kilometres between them, or large volumes for little distance, fit idling or short trips."
+      - "OBD: long stretches with rpm above zero and speed zero, many short sessions, or coolant that never gets warm, are recorded in the session summaries. A running engine burns fuel at idle: about 0.25 to 0.5 gallons per hour is an illustrative range for a 3 L engine (judgement, sources differ by a factor of two)."
+      - "WOULD ARGUE AGAINST: few and long sessions, little idle time, and the engine reaching operating temperature in every session."
+  - id: tire_pressure_drag
+    title: Tyre pressure, wheel alignment or rolling drag
+    prior: 0.08
+    supports: []
+    contradicts: []
+    verify:
+      - "MANUAL: with the tyres cold, check pressure against the vehicle label. Low pressure raises rolling resistance. Also look for uneven wear, which can point to alignment."
+      - "RECORDS: economy that falls slowly over many fills fits a slow change such as pressure or wear; a sudden step fits something else."
+      - "OBD: none directly. Engine load for a given speed rising over time is weak evidence at best."
+      - "WOULD ARGUE AGAINST: correct pressures and even wear, with economy that dropped suddenly."
+  - id: brake_or_4wd_drag
+    title: Dragging brake, wheel bearing or 4WD binding
+    prior: 0.06
+    supports: []
+    contradicts: []
+    verify:
+      - "MANUAL: after a short drive on level ground, a wheel that is much hotter than the others, a burning smell, a pull to one side or a truck that coasts poorly fit a dragging brake or bearing. Touch only with care and never a hot brake. Part-time 4WD driven in 4WD on dry pavement binds the drivetrain; check the selector position."
+      - "OBD: weak. Engine load or throttle high for the speed is only a hint and is not specific."
+      - "WOULD ARGUE AGAINST: a truck that coasts freely and wheels of similar temperature."
+  - id: converter_clutch
+    title: Automatic transmission not locking the torque converter (slip)
+    prior: 0.06
+    supports:
+      - {because: A transmission trouble code was stored, weight: 0.20, dtc: "P07[0-9][0-9]"}
+    contradicts: []
+    verify:
+      - "OBD: engine speed that stays high for a given road speed at a steady cruise (rpm and speed are visible; gear is not) may indicate converter slip or a lower gear than expected. This is a pattern for a person to compare with earlier trips, not a diagnosis."
+      - "MANUAL: check the transmission fluid level and condition with the engine and procedure given in the owner guide; wrong or low fluid affects shifting. Pressure and clutch state need a shop scan tool, which this app does not use."
+      - "WOULD ARGUE AGAINST: steady cruise rpm that matches earlier trips and no transmission codes."
+  - id: thermostat_stuck_open
+    title: Thermostat stuck open (engine runs cool)
+    prior: 0.08
+    supports:
+      - {because: The engine did not reach operating temperature after a long drive, weight: 0.30, rules: [RD-COOL-003]}
+      - {because: A thermostat monitor code was stored, weight: 0.15, dtc: "P012[58]"}
+      - {because: Coolant fell well below thermostat temperature at road speed, weight: 0.10, rules: [RD-COOL-004]}
+    contradicts:
+      - {because: Coolant reached normal operating temperature, weight: 0.15, stat: {signal: coolant_temp, stat: max, op: ">", value: 85}}
+    verify:
+      - "OBD: coolant that climbs slowly or plateaus below about 79 C after a long drive, or never reaches the thermostat's opening temperature (the 3.0L starts to open about 90 C), fits it. Ford's thermostat monitor looks for coolant reaching the thermostat temperature minus about 20 F (about 79 C)."
+      - "MANUAL: a heater that stays weak in cold weather fits it."
+      - "RECORDS: the fuel cost of a stuck-open thermostat has no source here and is probably a few percent. It cannot explain a large rise."
+      - "WOULD ARGUE AGAINST: coolant reaching 85 C or more soon after a normal start."
+  - id: maf_o2_fault
+    title: Airflow sensor or oxygen sensor fault driving rich fuelling
+    prior: 0.09
+    supports:
+      - {because: Fuel correction was strongly negative with the engine running rich, weight: 0.30, rules: [RD-FUEL-004]}
+      - {because: Idle airflow was outside the expected range, weight: 0.10, rules: [RD-AIR-001]}
+      - {because: Airflow read almost zero with the engine running, weight: 0.15, rules: [RD-AIR-002]}
+      - {because: An oxygen sensor did not switch, weight: 0.15, rules: [RD-O2-001]}
+    contradicts: []
+    verify:
+      - "OBD: long-term and short-term trims well away from zero in closed loop (published trade guidance: long-term trim of about 10 percent or more deserves a look; Ford's typical hot-idle ranges are plus or minus 10 percent short-term and plus or minus 20 percent long-term and are not limits). Strongly negative trim means the PCM is removing fuel."
+      - "OBD: hot-idle airflow far from Ford's typical 3.7 to 4.8 g/s for the 3.0L (typical, plus or minus 20 percent) is a clue; the sensor may read wrong without a code."
+      - "OBD: an upstream oxygen sensor that rarely crosses 0.45 V in closed loop is slow or stuck."
+      - "WOULD ARGUE AGAINST: trims near zero, airflow in range and sensors switching normally. Even a clear fault would change economy by tens of percent, not several times."
+  - id: misfire
+    title: Misfire or ignition fault
+    prior: 0.07
+    supports:
+      - {because: The PCM stored a misfire code, weight: 0.30, rules: [RD-MISF-001]}
+      - {because: A misfire code was stored, weight: 0.10, dtc: "P030[0-8]"}
+    contradicts: []
+    verify:
+      - "OBD: a stored or pending P030x code, a lit warning lamp, a rough idle and the Mode 06 misfire counters (read raw, scaling unverified) fit it. A flashing warning lamp means stop driving: raw fuel reaches the catalyst."
+      - "MANUAL: a shop checks spark plugs, coils and the camshaft synchroniser (a known pattern on this engine family, reported by owners, not a diagnosis)."
+      - "WOULD ARGUE AGAINST: no misfire codes, a smooth idle and clean Mode 06 counters."
+  - id: fuel_delivery_or_leak
+    title: Fuel delivery problem or fuel leak (safety first)
+    prior: 0.07
+    supports:
+      - {because: Fuel correction grew with airflow, weight: 0.20, rules: [RD-FUEL-003]}
+    contradicts: []
+    verify:
+      - "MANUAL: SAFETY FIRST. Fuel smell, a stain under the truck or near the filler, or a dropping fuel gauge with the truck parked is a leak until shown otherwise. Do not drive it; do not search with a flame or by spraying liquids on a hot engine."
+      - "RECORDS: litres in the log that do not match distance driven, or a gauge that falls while parked, fit a leak or fuel use that is not driving."
+      - "OBD: an injector leak or too much fuel pressure shows as negative trim, but a leak outside the engine shows nothing. A lean trim points the other way, to a weak pump, filter or a vacuum leak."
+      - "WOULD ARGUE AGAINST: no smell or stain, a gauge that holds when parked, and litres that match distance."
+  - id: air_conditioning_load
+    title: Air conditioning or other accessory load
+    prior: 0.05
+    supports: []
+    contradicts: []
+    verify:
+      - "RECORDS: economy that is worse in hot months and recovers in cool ones fits A/C use. A/C raises fuel use and idle fuel use."
+      - "OBD: no A/C signal is available. Engine load at idle can be higher with the compressor on, which is weak evidence."
+      - "WOULD ARGUE AGAINST: a drop in economy in cold months, or one that did not follow the season."

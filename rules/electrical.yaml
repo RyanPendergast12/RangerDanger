@@ -15,11 +15,12 @@
       # A healthy reading inside the window means brief dips, which RD-ELEC-004 covers.
       - {signal: adapter_voltage, agg: max, window_s: 60, min_samples: 8, op: "<", value: 13.4}
   suppressed_by: [RD-ELEC-007]
-  threshold_basis: Sources give 13.5-14.5 V running. 13.0 V is judgement that allows for adapter error and wiring drop.
+  threshold_basis: Sources give 13.5-14.5 V running. Ford's no-load check is 13.0-15.0 V at 2000 rpm measured at the generator, so 13.0 V matches the bottom of that range but is applied at idle and at the OBD port. The choice is judgement that allows for adapter error and wiring drop.
   false_positives:
     - Adapter voltage reading not calibrated (about 2 % error is typical)
+    - Adapter reads the OBD port (pin 16, behind a fuse), not the battery posts, so it can sit below the posts
     - Heavy electrical load at idle, such as blower, lights and rear accessories together
-  references: [AA1-CHARGING, RANGERSTATION-CHARGING, ELM327-DS]
+  references: [AA1-CHARGING, RANGERSTATION-CHARGING, ELM327-DS, FORD-ESCAPE-ALT]
 
 - id: RD-ELEC-002
   title: System voltage too high
@@ -50,12 +51,14 @@
     all:
       - {signal: rpm, agg: max, window_s: 4, min_samples: 2, op: "<", value: 50}
       - {signal: adapter_voltage, agg: max, window_s: 4, min_samples: 2, op: "<", value: 12.0}
-  threshold_basis: About 12.2 V is a 40-50 % charged battery at rest. 12.0 V is judgement allowing for key-on load.
+  threshold_basis: A rested flooded battery at 80 F is about 12.24 V at 50 % and 12.06 V at 25 % charge (Discover Battery table). 12.0 V is judgement allowing for key-on load and the OBD port reading. It indicates a low reading at the port, not a measured state of charge or battery health.
   false_positives:
+    - Adapter voltage is read at the OBD port, not at the battery posts, so a fuse or wiring drop lowers it
+    - Battery not rested for several hours
     - Headlamps, blower or other loads switched on with the key
     - Engine recently stalled or stopped
     - Adapter voltage reading not calibrated
-  references: [AA1-CHARGING, ELM327-DS]
+  references: [AA1-CHARGING, ELM327-DS, DISCOVER-SOC]
 
 - id: RD-ELEC-004
   title: Sudden voltage dip while running
@@ -71,7 +74,7 @@
       - {signal: adapter_voltage, agg: max, window_s: 30, min_samples: 4, op: ">", value: 12.8}
   cooldown_s: 10
   clear_s: 5
-  threshold_basis: Ford suspends OBD monitors below 11.0 V. The comparison with recent normal voltage is judgement.
+  threshold_basis: Ford lists a battery voltage entry condition of 11.0 V for some monitors (not a general PCM reset limit). The comparison with recent normal voltage is judgement. A dip at the OBD port is not proof of a battery or terminal fault.
   false_positives:
     - Adapter loose in the OBD port
     - The engine was switched off and restarted between samples

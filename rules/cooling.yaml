@@ -11,9 +11,10 @@
           - {signal: rpm, op: ">", value: 400}
           - {signal: coolant_temp, agg: min, window_s: 12, min_samples: 2, op: ">=", value: 118}
       - {dtc: "P0217|P1299"}
-  threshold_basis: Judgement bounded by Ford data. A heated thermostat can run near 104 °C and Ford's fail-safe acts near 132 °C.
+  threshold_basis: Judgement. 118 °C is about 12 °C above the top of the 97-106 °C fully-open range Ford gives for the 3.0L and 4.0L thermostat and 14 °C above the 2.3L heated thermostat (104 °C). No Ford overheat or fail-safe temperature was found for the 3.0L, so the number is not a Ford limit.
   false_positives:
     - Coolant sensor or wiring fault (compare with the dash gauge)
+    - Heat soak just after a hard stop, when the sensor can read above the gauge
   references: [FORD-OBDSM404, FORD-OWNER]
 
 - id: RD-COOL-002
@@ -22,17 +23,18 @@
   severity: medium
   confidence: 0.6
   description: Coolant has stayed above the expected range for a minute.
-  applicability: Any engine. The limit suits the hottest-running option because the engine is unconfirmed.
+  applicability: Any engine. One limit for all engines because the engine may be unconfirmed. Judgement, not a Ford limit.
   condition:
     all:
       - {signal: rpm, op: ">", value: 400}
       - {signal: coolant_temp, op: ">=", value: 111}
   for_s: 45
   suppressed_by: [RD-COOL-001]
-  threshold_basis: Judgement, about 7 °C above the hottest thermostat Ford describes for this model year.
+  threshold_basis: Judgement. 111 °C was first derived from the 2.3L heated thermostat (104 °C plus 7 °C); that derivation does not apply to a V6. The value is kept because it is 5 °C above the 106 °C top of the 3.0L and 4.0L thermostat's fully-open range (Ford service manual specification), so a V6 above it is past normal regulation. No Ford warning temperature was found for the 3.0L (REF-COOL-005). Engine-specific limits are not defined until a source exists.
   false_positives:
     - Long idle or towing in very hot weather
     - Coolant sensor fault
+    - A 2.3L with its heated thermostat, which regulates near 104 °C and sits closer to this limit
   references: [FORD-OBDSM404, FORD-OWNER]
 
 - id: RD-COOL-003

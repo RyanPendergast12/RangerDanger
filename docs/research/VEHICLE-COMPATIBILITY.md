@@ -11,7 +11,7 @@ All sources accessed 2026-12-11. Source IDs (S1...) resolve to URLs in [agents/0
 |---|---|---|---|---|---|---|
 | `E` | 4.0L SOHC V6 | Yes: regular cab and SuperCab | Yes | confirmed | high (Edge trim: medium) | S1, S2, S15 (snippet) |
 | `U` | 3.0L V6 (Vulcan) | Yes: regular cab only in the towing tables | Yes, regular cab | confirmed | high (Edge trim: medium) | S1, S2, S15 (snippet) |
-| `V` | 3.0L V6 flex-fuel | vPIC decodes it | Unknown | conditional | medium | S1 |
+| `V` | 3.0L V6 flex-fuel | vPIC decodes it | Unknown | conditional | medium (EPA's 2004 file has no Ranger flex-fuel row, so this rests on vPIC pattern decoding only) | S1 |
 | `D` | 2.3L I4 | Absent from the owner-guide 4x4 tables, but S3 indexes a 4WD 2.3L manual | Unlikely | conditional | low (conflict) | S1, S2, S3 |
 
 - The owner-guide towing tables list only 3.0L and 4.0L under 4x4, and only 4.0L under 4x4 SuperCab. They do not label Edge rows for 4x4.
@@ -23,7 +23,7 @@ All sources accessed 2026-12-11. Source IDs (S1...) resolve to URLs in [agents/0
 |---|---|---|---|---|
 | Manual | Offered with 3.0L and 4.0L 4x4; 5-speed | confirmed | high (5-speed: medium) | S2 |
 | Automatic | Offered with 3.0L and 4.0L 4x4; 5-speed | confirmed | high | S2, S7 |
-| Door-label codes | `D` = 5R44E, `J` = 5R55E, `M` = 5-speed manual. The table covers all Ford trucks | conditional | medium | S2 |
+| Door-label codes | `D` = 5R44E (automatic), `J` = 5R55E, `M` = 5-speed manual. Ford owner guide table covers all Ford trucks. Corrected 2026-12-14: `D` is confirmed (RANGER-3.0-VULCAN-SPECS.md 1.1) | confirmed | high | S2 |
 | 3.0L pairs with 5R44E, 4.0L with 5R55E | Commonly assumed, not sourced here | unknown | - | - |
 
 ### Identification workflow
@@ -44,7 +44,7 @@ Ford's service text says the vehicle has **three** networks, all wired to the DL
 | Module | Network | DLC pins | Generic OBD-II | Status | Conf. |
 |---|---|---|---|---|---|
 | PCM (includes PATS) | SCP = SAE J1850 PWM; the **only** module on it | 2 (+), 10 (-) | **Yes** | confirmed | high |
-| Instrument cluster | CAN; the **only** module on it | 6 (+), 14 (-) | No | confirmed | high |
+| Instrument cluster | CAN (**unconfirmed**: one source family, two pages of one service-manual mirror; a forum snippet says SCP) | 6 (+), 14 (-) | No | unconfirmed | low |
 | Smart Junction Box (SJB; the "GEM" role) | ISO 9141 | 7 | No | confirmed | high |
 | RCM (airbag) | ISO 9141 | 7 | No | confirmed | high |
 | ABS | ISO 9141 | 7 | No | confirmed | high |
@@ -227,3 +227,33 @@ Starter-relay coil path (S25): ignition switch START -> fuse F2.21 (5 A) -> tran
 | No PCM communication plus no start | 2003 Ranger TSB 16610 summary (S28). 2004 applicability unknown | Loss of communication is itself a finding |
 
 No 2004 Ranger recall component in NHTSA's list concerns starting (S29). How common each cause is: **unknown**.
+
+## 8. Local overlay (owner-specific facts, never committed)
+
+`vehicle-profiles/ford/ranger-2004.yaml` is public and generic. Facts about one particular truck go in a local overlay file
+read from the gitignored data folder: `data/vehicle-local/ranger.yaml` (the whole `/data/` folder is ignored). A synthetic
+example with fake values is committed as `vehicle-profiles/ford/ranger-2004.local.example.yaml`. The overlay never overrides
+a measured value or a live discovery result; it adds context, and every item says who reported it.
+
+```yaml
+schema: 1
+profile: ford/ranger-2004            # which public profile it belongs to
+owner_reported:                      # each item is a label read by the owner, never measured
+  engine: {value: "3.0L", basis: "VIN 8th character and engine label", evidence: OWNER-REPORTED}
+  transmission_code: {value: D, evidence: OWNER-REPORTED}
+  notes: [free text]
+battery:
+  model: str | null                  # as printed on the label
+  rated_cca: int | null              # label value, cold-cranking amps
+  installed_date: date | "unknown"   # unknown is allowed and means unknown, not "new"
+  health: "unknown"                  # only ever "unknown" or a dated measurement from a bench or load test
+odometer: {km: number | null, as_of: date}
+incident_log:                        # prior events as the owner or a mechanic described them
+  - {date: date | "unknown", summary: str, attributed_to: str, source: owner | mechanic, evidence: OWNER-REPORTED}
+notes: [free text]
+```
+
+Rules for the overlay: no VIN, masked or not (17-character VIN-like strings must be refused at load); no spending figures
+(fill-ups live in the database); nothing here feeds a detection rule; assistant and report output labels everything from this
+file `OWNER-REPORTED`. A missing file is normal and means "no owner context". The loader that reads it is not written yet:
+the contract is above (`yaml.safe_load`, unknown keys ignored, VIN-like strings refused, result exposed read-only next to `profile_data`).

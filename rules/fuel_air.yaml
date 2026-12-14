@@ -112,7 +112,7 @@
       - {signal: maf, agg: mean, window_s: 60, min_samples: 10, where: [{signal: speed, op: "<", value: 1}, {signal: rpm, op: ">", value: 550}, {signal: rpm, op: "<", value: 950}, {signal: coolant_temp, op: ">", value: 75}], op: ">", value: 8.0}
   for_s: 20
   suppressed_by: [RD-AIR-002]
-  threshold_basis: The rule of thumb is 1 g/s per litre, and it can be far off. The wide limits are judgement.
+  threshold_basis: The rule of thumb is 1 g/s per litre, and it can be far off. Ford's typical 3.0L hot idle is 3.7-4.8 g/s (typical, +/-20 %, not a limit). The wide limits 1.4 and 8.0 g/s cover both engines and are judgement.
   false_positives:
     - Air conditioning or power steering load at idle
   references: [AA1-MAF, GEARS-MAF]

@@ -1,4 +1,9 @@
-# Sources cited by rules. Found and read by the detection research pass (docs/research/agents/06-detection.md).
+# Sources cited by rules.
+# 2026-12-14 audit (docs/research/ranger-3.0-reference.yaml): DISCOVER-SOC and FORD-ESCAPE-ALT added.
+# Coolant: the old 111 C figure (RD-COOL-002) came from the 2.3L heated thermostat (104 C + 7 C) and Ford's 132 C fail-safe
+# could not be found in OBDSM404. No Ford overheat or fan-on value exists in the sources for the 3.0L. The rules keep their
+# numbers but now say "judgement" and cite the 97-106 C fully-open range of the 3.0L/4.0L thermostat instead.
+# Voltage: adapter_voltage is OBD pin 16, not the battery posts. No rule infers battery health or corrosion from it. Found and read by the detection research pass (docs/research/agents/06-detection.md).
 FORD-OBDSM404: {title: Ford 2004 model year OBD system operation summary, url: "https://www.fordtechservice.dealerconnection.com/vdirs/diagnostics/pdf/OBDSM404.pdf", accessed: "2026-12-11"}
 FORD-OWNER: {title: 2004 Ford Ranger owner guide (hosted copy), url: "https://www.manualsdir.com/manuals/602443/ford-2004-ranger-v2.html?page=12", accessed: "2026-12-11"}
 ELM327-DS: {title: ELM327 data sheet, url: "https://www.scantool.net/scantool/downloads/103/elm327dsh.pdf", accessed: "2026-12-11"}
@@ -10,6 +15,8 @@ AA1-CAT: {title: AA1Car P0420 article, url: "https://www.aa1car.com/library/p042
 AA1-ECT: {title: AA1Car coolant sensor article, url: "https://www.aa1car.com/library/coolant_sensors.htm", accessed: "2026-12-11"}
 AA1-P17: {title: AA1Car Ford P17xx code list, url: "https://www.aa1car.com/trouble-codes/ford_codes_p1700-p1999.htm", accessed: "2026-12-11"}
 RANGERSTATION-CHARGING: {title: The Ranger Station charging system troubleshooting, url: "https://www.therangerstation.com/tech/charging-system-troubleshooting/", accessed: "2026-12-11"}
+DISCOVER-SOC: {title: Discover Battery state-of-charge measurement article, url: "https://discoverbattery.com/support/learning-center/learning-center-articles/how-can-i-measure-my-batterys-state-of-charge", accessed: "2026-12-14"}
+FORD-ESCAPE-ALT: {title: Ford 2004 Escape 3.0L alternator specifications (hosted copy; Ranger copy read by earlier research only), url: "https://manuals.autorepairshq.com/Ford%20Truck/2004/Escape%20AWD%20V6-3.0L%20VIN%201/Repair%20and%20Diagnosis/Specifications/Electrical%20Specifications/Charging%20System/Alternator/", accessed: "2026-12-14"}
 MOTOR-TRIM: {title: Motor Magazine fuel trim article (October 2003), url: "https://www.motor.com/magazine/pdfs/102003_05.pdf", accessed: "2026-12-11"}
 VSP-TRIM: {title: Vehicle Service Pros fuel trim article, url: "https://www.vehicleservicepros.com/industry-news/article/53089875/fuel-trim-finding-a-vacuum-leak-and-performance-issues-using-fuel-trim-data-2018-02-15", accessed: "2026-12-11"}
 GEARS-MAF: {title: Gears Magazine MAF misconceptions, url: "https://gearsmagazine.com/magazine/mass-air-flow-misconceptions/", accessed: "2026-12-11"}

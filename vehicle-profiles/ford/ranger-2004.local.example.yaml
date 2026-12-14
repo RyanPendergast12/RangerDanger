@@ -1,0 +1,22 @@
+# SYNTHETIC EXAMPLE of the local overlay. Every value is a fake placeholder. Not about any real truck.
+# Copy to data/vehicle-local/ranger.yaml (gitignored) and replace the values. Schema: docs/research/VEHICLE-COMPATIBILITY.md section 8.
+schema: 1
+profile: ford/ranger-2004
+example_only: true
+owner_reported:
+  engine: {value: "3.0L", basis: EXAMPLE-ONLY, evidence: OWNER-REPORTED}
+  transmission_code: {value: EXAMPLE-ONLY, evidence: OWNER-REPORTED}
+  notes: [EXAMPLE-ONLY note]
+battery:
+  model: EXAMPLE-ONLY
+  rated_cca: 1
+  installed_date: unknown
+  health: unknown
+odometer: {km: 1, as_of: "2000-01-01"}
+incident_log:
+  - date: "2000-01-01"
+    summary: "EXAMPLE-ONLY: no-crank then clicking once, attributed by a mechanic to terminal corrosion"
+    attributed_to: EXAMPLE-ONLY
+    source: mechanic
+    evidence: OWNER-REPORTED
+notes: [EXAMPLE-ONLY]

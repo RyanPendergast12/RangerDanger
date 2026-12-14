@@ -67,7 +67,7 @@
         min_samples: 15
         where: [{signal: speed, op: "<", value: 1}, {signal: coolant_temp, op: ">", value: 75}, {signal: rpm, op: ">", value: 400}]
         baseline: {sigma: 4, min_delta: 120, min_sessions: 3}
-  threshold_basis: Ford's fault limits are about 100 rpm under and 200 rpm over target. 120 rpm is judgement between them.
+  threshold_basis: Ford's fault limits are about 100 rpm under and 200 rpm over target. 120 rpm is judgement between them. Ford's typical hot idle differs by transmission on the 3.0L (880-920 automatic, 800-830 manual), which is why the comparison is with this truck's own baseline and not a fixed rpm.
   false_positives:
     - Air conditioning on when it was off before
     - Idle relearn after a battery disconnect
