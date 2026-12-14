@@ -149,6 +149,8 @@ class Assistant:
         supplied: set[str] = set()
         v = self.q.vehicle(vehicle_id)
         parts.append(("vehicle", {"name": v["name"], "engine": v["engine"], "synthetic": v["synthetic"]}))
+        if (owner := self.q.owner_context(vehicle_id)) and is_loopback(self.store.settings()["ai_base_url"]):
+            parts.append(("owner-reported context (unverified; never a measurement)", owner))  # local models only
         invs = [investigation] if investigation else [
             i["id"] for i in self.q.investigations(vehicle_id) if i["status"] in ("open", "monitoring")][:4]
         for ident in invs:

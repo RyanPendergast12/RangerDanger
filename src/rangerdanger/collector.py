@@ -5,6 +5,7 @@ import threading
 from collections.abc import Callable
 from typing import Protocol
 
+from . import adapters
 from .protocol import obd, signals
 from .protocol.signals import BY_PID
 from .safety import GuardedTransport, LinkError
@@ -47,6 +48,7 @@ QUIRK_TEXT = {
     "no_adapter": "No adapter answered on the port.",
     "port_busy": "Another program is using the port.",
     "port_missing": "The port was not found.",
+    "wrong_protocol": "The adapter reports a protocol other than J1850 PWM. Stopped.",
 }
 
 
@@ -75,16 +77,17 @@ def _failure(text: str, quirk: str, request: str | None) -> LinkError:
     return exc
 
 
-def _clean(text: str) -> str:
-    return "".join(c for c in text if c.isprintable())[:60]
+_clean = adapters.clean  # printable characters only, capped
 
 
 class Collector:
     def __init__(self, open_transport: Callable[[], GuardedTransport], clock, sink: Sink,
-                 stop: threading.Event | None = None, read_vin: bool = True) -> None:
+                 stop: threading.Event | None = None, read_vin: bool = True, usb_hint: dict | None = None) -> None:
         self.open_transport, self.clock, self.sink = open_transport, clock, sink
         self.stop = stop or threading.Event()
         self.read_vin = read_vin
+        self.usb_hint = usb_hint  # {"vid", "pid"} of the port from the port list: a hint, never an identity
+        self.last_voltage: float | None = None
         self.link: GuardedTransport | None = None
         self.protocol = "1"
         self.supported: set[int] = set()
@@ -159,10 +162,13 @@ class Collector:
         self._ask("ATZ", 5)
         self._init_adapter()
         identity = _clean(self._ask("ATI"))
+        at1 = _clean(self._ask("AT@1"))
         sti = self._ask("STI").strip()
         stn = sti if sti.upper().startswith("STN") else None  # "?" or anything else: not an OBDLink/STN adapter
         if stn is None:
             self._quirk("st_unsupported", "STI")
+        who = adapters.identify_adapter(ati=identity, at1=at1, sti=sti, usb=self.usb_hint)
+        self.sink.event(self.clock.now(), "adapter_identity", who)  # also kept when the connection later fails
         self._set_protocol()  # J1850 PWM first; "try" does not write the adapter EEPROM
         self.protocol = "1"
         try:
@@ -180,12 +186,17 @@ class Collector:
             self._quirk("auto_protocol", "ATDPN")
             raise _terminal("The adapter reports automatic protocol mode, which is never allowed here. Stopped "
                             "without sending more requests.", "adapter_unsafe", "auto_protocol", "ATDPN")
+        protocol_name = _clean(self._ask("ATDP"))
+        if number and number[0] != "1":  # anything but J1850 PWM (protocol 1) is the gating failure
+            self._quirk("wrong_protocol", "ATDPN")
+            raise _terminal("The adapter reports a protocol other than J1850 PWM. Stopped without sending more "
+                            "requests.", "adapter_unsafe", "wrong_protocol", "ATDPN")
         self.protocol = number[:1] or "0"
         if not self.supported:
             self._discover()
-            self.caps["adapter"] = {"identity": identity, "stn": stn,
-                                    "protocol_number": self.protocol,
-                                    "link": self.link.description}
+            self.caps["adapter"] = who | {"identity": identity, "stn": stn, "protocol_number": self.protocol,
+                                          "protocol_name": protocol_name, "atrv_v": self.last_voltage,
+                                          "link": self.link.description}
         self.sink.connected(self.caps)
 
     def _init_adapter(self) -> None:
@@ -266,6 +277,7 @@ class Collector:
             return None
         if not 0 < v < 30:
             return None
+        self.last_voltage = v
         self.sink.sample(self.clock.now(), "adapter_voltage", v)
         return v
 

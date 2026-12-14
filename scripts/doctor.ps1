@@ -47,8 +47,16 @@ elseif (Test-ServerProcess (Get-CimInstance Win32_Process -Filter "ProcessId=$ow
 $text = (& $Python -m rangerdanger.cli ports) -join "`n"
 $ports = if ($text.StartsWith('[')) { @(ConvertFrom-Json $text) | ForEach-Object { $_ } } else { @() }
 foreach ($p in $ports) {
-    Write-Check INFO 'Serial port' "$($p.port), $($p.description)$(if ($p.likely_adapter) { ' (could be an OBD adapter)' })"
+    $ids = if ($p.vid) { "USB VID $($p.vid) PID $($p.pid)" } else { 'no USB id' }
+    Write-Check INFO 'Serial port' "$($p.port), $($p.description), $ids$(if ($p.likely_adapter) { ' (could be an OBD adapter)' })"
 }
+$candidates = @($ports | Where-Object likely_adapter)
+if ($candidates.Count -gt 1) { Write-Check WARN 'Serial ports' "$($candidates.Count) ports could be an adapter; unplug the adapter, run this again, and pick the port that disappears" }
+if ($ports | Where-Object { $_.vid -eq '0403' }) {
+    # 0403 is FTDI: the chip in the Vgate vLinker FS USB and the OBDLink EX. A hint only: it does not identify an adapter.
+    Write-Check INFO 'FTDI port' 'USB VID 0403 is FTDI, the maker code expected for the Vgate vLinker FS USB. It is a hint, not proof of what the adapter is.'
+}
+if ($ports) { Write-Check INFO 'Port sharing' 'FORScan or other programs may hold the port. Close them fully before starting a session.' }
 if (-not ($ports | Where-Object likely_adapter)) {
     Write-Check INFO 'Adapter' 'none found; that is fine for the demo'
     # 0403 is FTDI, the USB chip in the OBDLink EX

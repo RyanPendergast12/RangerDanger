@@ -4,12 +4,13 @@ from __future__ import annotations
 import itertools
 import re
 import statistics
-from datetime import date, datetime, timedelta
+from collections.abc import Callable
+from datetime import UTC, date, datetime, timedelta
 from functools import lru_cache
 
 import yaml
 
-from . import config, fuel
+from . import config, fuel, vehicle_record
 from .detection.rules import load_rules
 from .protocol.signals import SIGNALS
 from .simulator.scenarios import SCENARIOS
@@ -32,9 +33,16 @@ def present(table: str, row: dict) -> dict:
     return out
 
 
+# A session that ended for one of these reasons did not end normally: its last values say nothing about the truck now.
+FAILED_ENDS = frozenset({"adapter_unsafe", "port_busy", "vehicle_stopped_answering", "never_connected", "error",
+                         "interrupted"})
+STALE_AFTER_S = 30
+
+
 class Queries:
-    def __init__(self, store: Store) -> None:
+    def __init__(self, store: Store, now: Callable[[], datetime] | None = None) -> None:
         self.s = store
+        self.now = now or (lambda: datetime.now(UTC))  # tests replace this to move time without waiting
 
     def _get(self, table: str, ident: str) -> dict:
         row = self.s.one(f"SELECT * FROM {table} WHERE n=?", parse_id(table, ident))
@@ -171,12 +179,26 @@ class Queries:
         return out
 
     def latest(self, vehicle_id: str) -> dict:
-        """Newest value of every signal with freshness, validity and support status."""
-        s = self.s.one("SELECT n, synthetic, status, capabilities FROM sessions WHERE vehicle_id=? "
+        """Newest value of every signal with freshness, validity and support status.
+
+        Age is measured against the session's own elapsed time, not against its last sample: if the adapter dies and
+        every signal stops together, the last sample would otherwise make the data look fresh. A session that ended
+        badly marks every signal that has a value as stale. "no_data" and "unsupported" stay apart (see `support`).
+        """
+        s = self.s.one("SELECT n, synthetic, status, started_at, summary, capabilities FROM sessions WHERE vehicle_id=? "
                        "ORDER BY started_at DESC, n DESC LIMIT 1", vehicle_id)
         if not s:
-            return {"session": None, "running": False, "synthetic": False, "signals": {}}
+            return {"session": None, "running": False, "synthetic": False, "signals": {}, "end_reason": None}
         end = self.s.one("SELECT MAX(t) t FROM samples WHERE session=?", s["n"])["t"] or 0
+        running = s["status"] == "running"
+        reason = None if running else (s["summary"] or {}).get("end_reason")
+        if running and not s["synthetic"]:  # simulated time is not wall time, so only real sessions use the wall clock
+            try:
+                elapsed = (self.now() - datetime.fromisoformat(s["started_at"])).total_seconds()
+            except ValueError:
+                elapsed = 0
+            end = max(end, elapsed)
+        failed = reason in FAILED_ENDS
         rows = {r["signal"]: r for r in self.s.rows(
             "SELECT signal, MAX(t) t, value FROM samples WHERE session=? GROUP BY signal", s["n"])}
         support = (s["capabilities"] or {}).get("signals", {})
@@ -186,12 +208,27 @@ class Queries:
                 continue
             r = rows.get(name)
             age = round(end - r["t"], 1) if r else None
+            stale = r is not None and (failed or age > STALE_AFTER_S)
             out[name] = {"value": r["value"] if r else None, "unit": sig.unit, "label": sig.label,
                          "source": sig.source, "t": r["t"] if r else None, "age_s": age,
                          "support": support.get(name, "unknown"),
-                         "validity": "no_data" if r is None else "stale" if age > 30 else "valid"}
-        return {"session": public_id("sessions", s["n"]), "running": s["status"] == "running",
-                "synthetic": bool(s["synthetic"]), "signals": out}
+                         "validity": "no_data" if r is None else "stale" if stale else "valid"}
+            if failed and r is not None:
+                out[name]["end_reason"] = reason
+        return {"session": public_id("sessions", s["n"]), "running": running,
+                "synthetic": bool(s["synthetic"]), "signals": out, "end_reason": reason}
+
+    # -- vehicle record and the owner's local file
+    def vehicle_record(self, vehicle_id: str) -> dict:
+        v = self.vehicle(vehicle_id)
+        overlay = None if v["synthetic"] else vehicle_record.load_overlay(profile=str(v["profile"]))
+        return vehicle_record.build_record(v, self.capabilities(vehicle_id), overlay)
+
+    def owner_context(self, vehicle_id: str) -> dict | None:
+        """Owner-reported battery facts, labelled. Never for the simulated vehicle."""
+        if self.vehicle(vehicle_id)["synthetic"]:
+            return None
+        return vehicle_record.owner_battery(vehicle_record.load_overlay())
 
     def statistics(self, session: str, signal: str) -> dict:
         n = self._n(session)
@@ -323,6 +360,7 @@ class Queries:
         n = parse_id("investigations", ident)
         inv |= inv.pop("doc") or {}
         inv["synthetic"] = self.vehicle(inv["vehicle_id"])["synthetic"]
+        inv["owner_context"] = self.owner_context(inv["vehicle_id"])
         inv["evidence"] = [present("evidence", e) for e in self.s.rows(
             "SELECT * FROM evidence WHERE investigation=? ORDER BY n", n)]
         # Hypotheses may cite findings that belong to another investigation. Include those rows too.

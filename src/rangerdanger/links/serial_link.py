@@ -11,6 +11,7 @@ import time
 import serial
 from serial.tools import list_ports
 
+from ..adapters import clean
 from ..safety import LinkError, check
 
 BAUD_RATES = (115200, 38400, 9600)
@@ -29,7 +30,7 @@ def discover() -> list[dict]:
     for p in list_ports.comports():
         text = f"{p.description} {p.manufacturer or ''} {p.product or ''}".upper()
         out.append({
-            "port": p.device, "description": p.description, "manufacturer": p.manufacturer,
+            "port": p.device, "description": clean(p.description, 120), "manufacturer": clean(p.manufacturer or "", 80) or None,
             "vid": f"{p.vid:04X}" if p.vid else None, "pid": f"{p.pid:04X}" if p.pid else None,
             "likely_adapter": any(h in text for h in HINTS),
             "kind": "bluetooth" if "BLUETOOTH" in text or "BTHENUM" in (p.hwid or "").upper() else "usb",

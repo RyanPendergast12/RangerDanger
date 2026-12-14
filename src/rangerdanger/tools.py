@@ -22,6 +22,10 @@ def build_tools(store: Store) -> list[Callable[..., Any]]:
         """Vehicle identity, engine status, masked VIN and the sourced profile."""
         return q.vehicle(vehicle_id)
 
+    def get_vehicle_record(vehicle_id: str = REAL_VEHICLE) -> dict[str, Any]:
+        """Read-only vehicle record: every field with its evidence class and source, and whether anything was MEASURED."""
+        return q.vehicle_record(vehicle_id)
+
     def list_vehicles() -> list[dict[str, Any]]:
         """All vehicles. `synthetic: true` marks simulator data."""
         return q.vehicles()
@@ -179,7 +183,7 @@ def build_tools(store: Store) -> list[Callable[..., Any]]:
 
 
 _NAMES = {
-    "get_vehicle_profile", "list_vehicles", "get_adapter_status", "get_connection_status", "list_supported_pids",
+    "get_vehicle_profile", "get_vehicle_record", "list_vehicles", "get_adapter_status", "get_connection_status", "list_supported_pids",
     "get_vehicle_capabilities", "list_vehicle_modules", "get_module_capabilities", "get_latest_telemetry",
     "query_historical_telemetry", "get_telemetry_statistics", "list_logger_imports", "list_signals", "get_diagnostic_codes",
     "get_freeze_frame", "get_emissions_readiness", "list_sessions", "get_session_summary", "compare_sessions",

@@ -35,3 +35,34 @@ Vehicles are `ranger-2004` (real) and `sim-ranger` (synthetic). Errors are `{"de
 - Deleting vehicle data does not delete earlier backups.
 - `rangerdanger serve` exits with code 3 when the port is already in use.
 - The API is not stable before 1.0.
+
+## Connection wizard, vehicle record, adapter identity and new end reasons
+
+- `GET /api/wizard?vehicle_id=` (default: the running session's vehicle, else `ranger-2004`) returns `{vehicle_id, simulated,
+  simulated_notice, parked_banner, vehicle_state: {state, detail, rpm}, read_only, session: {id, running, end_reason} | null,
+  adapter, current_step, steps}`. `steps` has 15 entries, each `{id, title, status, plain_english_detail, next_action,
+  evidence, endpoint, simulated}`. `status` is `done`, `current`, `pending`, `blocked`, `needs_hardware` or `unavailable`.
+  `vehicle_state.state` is `disconnected`, `key_on_engine_off`, `engine_running` or `unknown`, decided by RPM only, never by voltage.
+  It is read-only: it starts nothing. Start and stop use `POST /api/hardware/start` (which needs `confirm_parked: true`; the wizard
+  cannot give it) and `POST /api/session/stop`.
+- `GET /api/vehicles/{id}/record` is the read-only vehicle record: `{vehicle_id, synthetic, label, verified_on_vehicle, overlay:
+  {status, message, example}, evidence_classes, fields: [{key, label, value, evidence, source, example?}]}`. `evidence` is one of
+  `MEASURED`, `OWNER-REPORTED`, `MANUFACTURER-CONFIRMED`, `AUTHORITATIVE-RESEARCH`, `COMMUNITY-REPORTED`, `UNVERIFIED-ASSUMPTION`.
+  `verified_on_vehicle` becomes true only when a real, non-simulated session measured something. The optional owner file
+  `data/vehicle-local/ranger.yaml` appears here (and as `owner_context` on an investigation) and nowhere else. The simulated
+  vehicle never shows it. A file with a 17-character VIN-like string is refused, and the message never repeats the string.
+- Adapter identity is recorded in the session capabilities as `capabilities.adapter`: `profile_id` (`vgate_vlinker_fs_usb`,
+  `obdlink_ex`, `generic_elm327`, `simulator`, `unknown`), `profile_name`, `identity_confidence` (`banner match` or `unknown`),
+  `confirmed_by`, `banner`, `at1`, `sti`, `usb {vid, pid}` (hint only), `supports_stn`, `quirks`, `firmware {version, determinable,
+  minimum_known, meets_minimum, note, check_with}`, `genuine_clone_note`, `cautions`, `unverified`, `simulated`, `protocol_number`,
+  `protocol_name`, `atrv_v`. `GET /api/status` carries a short `adapter` object for the running session. All text is device-supplied,
+  untrusted and capped at 60 characters.
+- `GET /api/vehicles/{id}/latest`: `validity` is `valid`, `stale` or `no_data`; `support` is separate. Age is measured against the
+  session's elapsed time, so a dead adapter goes stale. A session that ended badly marks every signal that has a value `stale` and
+  adds `end_reason` to the signal and to the response.
+- New `end_reason` values: `adapter_unsafe` (the adapter searched, reported automatic or a non-PWM protocol, refused J1850 PWM or a
+  required setup command; never retried) and `port_busy` (another program holds the COM port; never retried). The dashboard map of end
+  reasons must learn both.
+- Event `adapter_quirk`: payload `{quirk, request, explanation}`; `explanation` is fixed wording, never adapter text. One per quirk and
+  request per connection. Event `adapter_identity` carries the identity object above, sent before the protocol check so it survives a
+  failed connection.

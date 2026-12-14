@@ -16,6 +16,8 @@ ERROR_REPLIES = {
     "<DATAERROR": "data_error",
     "<RXERROR": "data_error",
     "BUFFERFULL": "buffer_full",
+    "BUFFERSMALL": "buffer_full",  # Vgate wording (changelog 2.2.76)
+    "BUFSMALL": "buffer_full",  # Vgate wording (changelog 2.2.84)
     "STOPPED": "stopped",
     "LVRESET": "low_voltage_reset",
     "LPALERT": "low_power",

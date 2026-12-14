@@ -240,15 +240,19 @@ class Runner:
         return self._launch(make, length, background, ended)
 
     def live(self, port: str, baud: int | None = None) -> Session:
-        from .links.serial_link import SerialLink
+        from .links.serial_link import SerialLink, discover
         clock = RealClock()
+        try:  # the port list only reads names; it never opens a port
+            usb = next(({"vid": d["vid"], "pid": d["pid"]} for d in discover() if d["port"] == port), None)
+        except Exception:  # noqa: BLE001 - a hint is optional
+            usb = None
         interval = self.store.settings()["min_request_interval_ms"] / 1000
 
         def make(stop):
             session = Session(self.store, REAL_VEHICLE, self.rules, source=f"serial:{port}", synthetic=False,
                               publish=self.publish)
             col = Collector(lambda: GuardedTransport(SerialLink(port, baud), clock, interval, self.store.audit),
-                            clock, session, stop)
+                            clock, session, stop, usb_hint=usb)
             return session, col
         self.store.audit("live_session_started", port)
         return self._launch(make, None, True, None)

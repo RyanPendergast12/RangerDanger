@@ -16,7 +16,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import AfterValidator, BaseModel, Field, ValidationError
 from yaml import YAMLError
 
-from .. import __version__, config, fuel, reports
+from .. import __version__, config, fuel, reports, wizard
 from ..ai.assistant import Assistant
 from ..detection.rules import load_sources, parse_rule
 from ..identify import identify
@@ -194,9 +194,15 @@ def create_app(store: Store | None = None) -> FastAPI:
     def status():
         s = runner.session
         live = runner.running
+        adapter = None
+        if s and live:  # identity as recorded for the running session (None until the connection is made)
+            row = store.one("SELECT capabilities FROM sessions WHERE n=?", s.n)
+            ad = ((row or {}).get("capabilities") or {}).get("adapter") or {}
+            adapter = {k: ad.get(k) for k in ("profile_id", "profile_name", "identity_confidence", "banner",
+                                              "firmware", "cautions", "simulated", "atrv_v")} if ad else None
         return {"version": __version__, "running": live, "session": s.id if s and live else None,
                 "synthetic": s.synthetic if s and live else None, "vehicle_id": s.vehicle_id if s and live else None,
-                "rules_loaded": len(runner.rules), "read_only": True}
+                "adapter": adapter, "rules_loaded": len(runner.rules), "read_only": True}
 
     @app.get("/api/vehicles")
     def vehicles():
@@ -212,6 +218,16 @@ def create_app(store: Store | None = None) -> FastAPI:
         if cols := body.model_dump(exclude_none=True):
             store.update("vehicles", vid, key="id", **cols)
         return q.vehicle(vid)
+
+    @app.get("/api/vehicles/{vid}/record")
+    def vehicle_record(vid: str):
+        return q.vehicle_record(vid)
+
+    @app.get("/api/wizard")
+    def connection_wizard(vehicle_id: str | None = None):
+        from ..links.serial_link import discover
+        live = runner.session.vehicle_id if runner.running and runner.session else None
+        return wizard.build(q, discover(), runner.running, vehicle_id or live)
 
     @app.get("/api/vehicles/{vid}/overview")
     def overview(vid: str):
