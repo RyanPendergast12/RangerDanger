@@ -15,6 +15,39 @@ MAX_RECONNECTS = 5
 MAX_SILENT_REPLIES = 25  # consecutive failures before the bus is considered unreliable
 ENGINE_OFF_LIMIT_S = 600  # stop polling rather than drain the battery
 ERROR_BACKOFF_S = .2
+STABLE_S = 60  # a connection that polled this long before dropping earns a fresh reconnect budget
+
+# Fixed wording for the session log. Never built from adapter text, so a VIN or garbage cannot leak into it.
+QUIRK_TEXT = {
+    "no_data": "The vehicle did not answer this request.",
+    "unable_to_connect": "The adapter could not reach the vehicle on J1850 PWM.",
+    "bus_error": "The adapter reported a bus error.",
+    "data_error": "The adapter reported damaged data.",
+    "buffer_full": "The adapter's buffer overflowed, so replies may be missing.",
+    "low_voltage_reset": "The adapter restarted (low voltage); its settings were reapplied.",
+    "adapter_reset": "The adapter restarted and printed its startup banner; its settings were reapplied.",
+    "unknown_command": "The adapter did not understand the request.",
+    "adapter_error": "The adapter reported an error.",
+    "malformed": "The reply was not valid data.",
+    "checksum": "The reply failed its checksum.",
+    "empty": "The reply was empty.",
+    "unexpected_reply": "The reply answered a different request.",
+    "unsupported_command": "The adapter does not support this setup command and was used without it.",
+    "st_unsupported": "The adapter is not an OBDLink/STN type; its extra commands were skipped.",
+    "searching": "The adapter started an automatic protocol search, which is never allowed. Stopped.",
+    "auto_protocol": "The adapter is in automatic protocol mode, which is never allowed. Stopped.",
+    "bus_init": "The adapter tried to start another protocol (BUS INIT). Stopped.",
+    "no_vehicle_power": "The adapter sees almost no voltage from the truck.",
+    "invalid_value": "A reply decoded to an impossible value and was dropped.",
+    "no_pwm": "The adapter did not accept J1850 PWM. It cannot be used on this truck.",
+    "echo_mismatch": "The adapter's echo was missing or wrong; the request was not sent. Reconnecting.",
+    "timeout": "The adapter stopped answering. Reconnecting.",
+    "link_lost": "Contact with the adapter was lost. Reconnecting.",
+    "overflow": "The adapter sent too much data. Reconnecting.",
+    "no_adapter": "No adapter answered on the port.",
+    "port_busy": "Another program is using the port.",
+    "port_missing": "The port was not found.",
+}
 
 
 class Sink(Protocol):
@@ -27,6 +60,23 @@ class Sink(Protocol):
 
 class _Stopped(Exception):
     """The user asked to stop."""
+
+
+def _terminal(text: str, reason: str, quirk: str, request: str | None = None) -> LinkError:
+    """A failure that a reconnect cannot fix or that must not be retried: the session ends with `reason`."""
+    exc = LinkError(text)
+    exc.quirk, exc.retry, exc.reason, exc.request = quirk, False, reason, request
+    return exc
+
+
+def _failure(text: str, quirk: str, request: str | None) -> LinkError:
+    exc = LinkError(text)
+    exc.quirk, exc.request = quirk, request
+    return exc
+
+
+def _clean(text: str) -> str:
+    return "".join(c for c in text if c.isprintable())[:60]
 
 
 class Collector:
@@ -45,6 +95,7 @@ class Collector:
         self.last_dtc: dict | None = None
         self.stored_count: int | None = None
         self._quiet: dict[int, tuple[int, float]] = {}
+        self._quirks: set[tuple[str, str | None]] = set()
         self._trims: dict[str, tuple[float, float]] = {}
 
     # -- requests
@@ -53,9 +104,25 @@ class Collector:
             raise _Stopped
         reply, latency = self.link.send(cmd, timeout)
         self.sink.frame(self.clock.now(), cmd, "(VIN reply redacted)" if cmd == "0902" else reply, latency)
+        compact = reply.replace(" ", "").upper()
+        # The protocol is forced to J1850 PWM. A search or an ISO init means the adapter is not doing that, and a
+        # retry would repeat it on the truck's other buses. obd.clean_lines would hide it, so check the raw text.
+        for word, quirk in (("SEARCHING", "searching"), ("BUSINIT", "bus_init")):
+            if word in compact:
+                self._quirk(quirk, cmd)
+                raise _terminal("The adapter started looking for another protocol on its own, which is never "
+                                "allowed here. Stopped without sending more. Check the adapter's settings.",
+                                "adapter_unsafe", quirk, cmd)
         if not cmd.startswith(("AT", "ST")):
             self.sink.sample(self.clock.now(), "latency_ms", latency)
         return reply
+
+    def _quirk(self, quirk: str, request: str | None) -> None:
+        """Tell the session why data is missing. Once per quirk and request per connection; no reply text."""
+        if (quirk, request) not in self._quirks:
+            self._quirks.add((quirk, request))
+            self.sink.event(self.clock.now(), "adapter_quirk",
+                            {"quirk": quirk, "request": request, "explanation": QUIRK_TEXT.get(quirk, quirk)})
 
     def _obd(self, cmd: str, timeout: float = 2.0) -> list[tuple[int, bytes]]:
         mode = int(cmd[:2], 16)
@@ -71,47 +138,71 @@ class Collector:
         except obd.ProtocolError as exc:
             if expected:
                 self.silent += 1
-                self.sink.event(self.clock.now(), "comm_error", {"request": cmd, "kind": exc.kind,
-                                                                 "detail": str(exc)[:80]})
+                detail = exc.kind if cmd.startswith("09") else str(exc)[:80]  # a damaged VIN line is not logged
+                self.sink.event(self.clock.now(), "comm_error", {"request": cmd, "kind": exc.kind, "detail": detail})
                 self.clock.sleep(ERROR_BACKOFF_S)
-            if exc.kind == "low_voltage_reset" or "ELM327" in str(exc):
+            banner = any(w in str(exc).upper() for w in ("ELM327", "VLINKER", "STN", "OBDLINK"))
+            if expected or exc.kind != "no_data":
+                self._quirk("adapter_reset" if banner else exc.kind, cmd)
+            if exc.kind == "low_voltage_reset" or banner:
                 # The adapter rebooted and forgot its settings (headers off, echo on).
                 self.sink.event(self.clock.now(), "adapter_reset", {"request": cmd})
                 self._init_adapter()
                 if self.protocol == "1":
-                    self._ask("ATTP1")
+                    self._set_protocol()
             return None
 
     # -- connection
     def connect(self) -> None:
+        self._quirks.clear()
         self.link = self.open_transport()
         self._ask("ATZ", 5)
         self._init_adapter()
-        identity = self._ask("ATI").strip()
+        identity = _clean(self._ask("ATI"))
         sti = self._ask("STI").strip()
-        self._ask("ATTP1")  # J1850 PWM first; "try" does not write the adapter EEPROM
+        stn = sti if sti.upper().startswith("STN") else None  # "?" or anything else: not an OBDLink/STN adapter
+        if stn is None:
+            self._quirk("st_unsupported", "STI")
+        self._set_protocol()  # J1850 PWM first; "try" does not write the adapter EEPROM
         self.protocol = "1"
         try:
             self._obd("0100", 10)
         except obd.ProtocolError as exc:
             volts = self._voltage()
             if volts is not None and volts < 6:  # USB adapters answer on USB power alone
-                raise LinkError(f"the adapter works but sees only {volts:.1f} V from the truck; "
-                                "check that it is seated in the OBD port") from None
+                raise _failure(f"the adapter works but sees only {volts:.1f} V from the truck; "
+                               "check that it is seated in the OBD port", "no_vehicle_power", "0100") from None
             # No automatic protocol search: it would transmit on the airbag/ABS line and the cluster's CAN bus.
-            raise LinkError(f"the truck did not answer on J1850 PWM ({exc}); check that the key is ON") from None
-        number = self._ask("ATDPN").strip().upper().removeprefix("A")
+            raise _failure(f"the truck did not answer on J1850 PWM ({exc}); check that the key is ON",
+                           exc.kind, "0100") from None
+        number = self._ask("ATDPN").strip().upper()
+        if number.startswith("A"):  # "A1" means automatic mode, not the forced protocol 1
+            self._quirk("auto_protocol", "ATDPN")
+            raise _terminal("The adapter reports automatic protocol mode, which is never allowed here. Stopped "
+                            "without sending more requests.", "adapter_unsafe", "auto_protocol", "ATDPN")
         self.protocol = number[:1] or "0"
         if not self.supported:
             self._discover()
-            self.caps["adapter"] = {"identity": identity, "stn": None if "?" in sti else sti,
+            self.caps["adapter"] = {"identity": identity, "stn": stn,
                                     "protocol_number": self.protocol,
                                     "link": self.link.description}
         self.sink.connected(self.caps)
 
     def _init_adapter(self) -> None:
         for cmd in ("ATM0", "ATL0", "ATS1", "ATH1", "ATAT1"):
-            self._ask(cmd)
+            if "?" not in self._ask(cmd):  # "?" is the ELM327 answer for a command it does not know
+                continue
+            if cmd in ("ATM0", "ATH1"):  # without memory-off or headers the session is not safe or parseable
+                self._quirk("unsupported_command", cmd)
+                raise _terminal(f"The adapter did not accept the setup command {cmd}. It is not compatible; "
+                                "no requests were sent to the truck.", "adapter_unsafe", "unsupported_command", cmd)
+            self._quirk("unsupported_command", cmd)  # cosmetic settings: carry on without them
+
+    def _set_protocol(self) -> None:
+        if "?" in self._ask("ATTP1"):
+            self._quirk("no_pwm", "ATTP1")
+            raise _terminal("The adapter did not accept J1850 PWM (ATTP1), so it cannot talk to this truck. "
+                            "Use an adapter that lists J1850 PWM.", "adapter_unsafe", "no_pwm", "ATTP1")
 
     def _discover(self) -> None:
         modules: dict[int, set[str]] = {}
@@ -195,6 +286,7 @@ class Collector:
             value = signals.decode(pid, got[0][1])
         except ValueError as exc:
             self.sink.event(t, "invalid_value", {"signal": sig.name, "detail": str(exc)})
+            self._quirk("invalid_value", f"01{pid:02X}")
             return
         self.sink.sample(t, sig.name, value)
         if sig.name == "rpm":
@@ -273,21 +365,28 @@ class Collector:
 
     def run(self, duration: float | None = None) -> str:
         """Poll until stopped. Returns the reason polling ended. The port is always closed on the way out."""
-        attempts = 0
+        attempts, connected_at = 0, None
         try:
             while True:
                 try:
+                    connected_at = None
                     self.connect()
+                    connected_at = self.clock.now()
                     if attempts:  # only drops that recover count as intermittent; a key-off never comes back
                         self.sink.event(self.clock.now(), "reconnected", {"attempts": attempts})
-                    attempts = 0
                     return self._poll(duration)
                 except (LinkError, obd.ProtocolError) as exc:
-                    attempts += 1
                     t = self.clock.now()
-                    self.sink.event(t, "disconnect", {"detail": str(exc)[:200], "attempt": attempts})
+                    if connected_at is not None and t - connected_at >= STABLE_S:
+                        attempts = 0  # it worked for a while; a flapping adapter that never does gets no fresh budget
+                    attempts += 1
+                    if quirk := getattr(exc, "quirk", None):
+                        self._quirk(quirk, getattr(exc, "request", None))
+                    self.sink.event(t, "disconnect", {"detail": str(exc)[:300], "attempt": attempts})
                     self.sink.tick(t)
                     self._close()
+                    if getattr(exc, "retry", True) is False:
+                        return getattr(exc, "reason", "error")
                     if duration and t >= duration:
                         return "completed"
                     if attempts > MAX_RECONNECTS:
