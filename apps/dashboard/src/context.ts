@@ -91,5 +91,16 @@ export function eventText(kind: string, data: Record<string, unknown>): string {
 const REASONS: Record<string, string> = {
   never_connected: "Never connected", completed: "Finished", stopped: "Stopped by you", interrupted: "Interrupted", error: "Ended by an error",
   vehicle_stopped_answering: "Vehicle stopped answering", engine_off_battery_saver: "Stopped to spare the battery",
+  adapter_unsafe: "Stopped: adapter not safe to use on this truck", port_busy: "Stopped: another program holds the COM port",
+  wrong_protocol: "Stopped: adapter reported a protocol other than J1850 PWM",
 };
-export const endText = (r: string | null | undefined) => (r ? REASONS[r] ?? words(r) : "Recording");
+/** Unknown reasons read as neutral words, never as an error or a raw code. */
+export const endText = (r: string | null | undefined) => (r ? REASONS[r] ?? `Ended (${words(r).toLowerCase()})` : "Recording");
+const REASON_MORE: Record<string, string> = {
+  adapter_unsafe: "The adapter searched for a protocol, reported automatic mode or a protocol other than J1850 PWM, or refused a required setup command. Nothing more was sent and it was not retried. Do not use this adapter on the truck.",
+  port_busy: "Another program (for example FORScan) holds the COM port. Close it fully, then start again.",
+  vehicle_stopped_answering: "The truck answered at first, then went quiet. Every value is shown as stale, not as a reading.",
+  never_connected: "The truck never answered. Nothing was measured.",
+};
+/** One extra plain sentence for a reason, or undefined. */
+export const endMore = (r: string | null | undefined) => (r ? REASON_MORE[r] : undefined);

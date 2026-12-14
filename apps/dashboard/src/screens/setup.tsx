@@ -28,7 +28,7 @@ export function Hardware() {
     go("live");
   });
   return (
-    <Page title="Hardware manager" lead={`Connect an ELM327-compatible adapter to the ${real.name}. Requests are read-only.`}>
+    <Page title="Hardware manager" lead={<>Connect an ELM327-compatible adapter to the {real.name}. Requests are read-only. <a href="#/connect">Step-by-step connection wizard</a></>}>
       <div className="grid gap-6 lg:grid-cols-[minmax(0,1.3fr)_minmax(0,1fr)] items-start">
         <Panel title="Connect" aside={<button className="underline" onClick={ports.reload}>Look again</button>}>
           <Load from={ports}>{(list) => <form className="flex flex-col gap-4" onSubmit={(e) => { e.preventDefault(); void start(); }}>

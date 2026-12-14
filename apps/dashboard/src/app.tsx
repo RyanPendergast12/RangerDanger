@@ -13,6 +13,9 @@ const systems = () => import("./screens/systems");
 const recordings = () => import("./screens/recordings");
 const workshop = () => import("./screens/workshop");
 const setup = () => import("./screens/setup");
+const connect = () => import("./screens/connect");
+const vehicleScreen = () => import("./screens/vehicle");
+const fuel = () => import("./screens/fuel");
 
 const NAV: [string, [string, string, ComponentType][]][] = [
   ["Monitor", [
@@ -32,6 +35,7 @@ const NAV: [string, [string, string, ComponentType][]][] = [
     ["transmission", "Transmission", from(systems, "Transmission")],
     ["emissions", "Emissions", from(systems, "Emissions")],
     ["modules", "Vehicle modules", from(systems, "Modules")],
+    ["vehicle", "Vehicle record", from(vehicleScreen, "VehiclePage")],
   ]],
   ["Recordings", [
     ["explorer", "Telemetry explorer", from(recordings, "Explorer")],
@@ -39,8 +43,10 @@ const NAV: [string, [string, string, ComponentType][]][] = [
     ["trips", "Trip analytics", from(recordings, "Trips")],
     ["reports", "Reports", from(workshop, "Reports")],
     ["maintenance", "Maintenance", from(workshop, "MaintenanceLog")],
+    ["fuel", "Fuel log", from(fuel, "FuelLog")],
   ]],
   ["Set up", [
+    ["connect", "Connection wizard", from(connect, "Connect")],
     ["hardware", "Hardware manager", from(setup, "Hardware")],
     ["simulator", "Vehicle simulator", from(setup, "Simulator")],
     ["rules", "Rule studio", from(setup, "RuleStudio")],
@@ -173,6 +179,7 @@ function Recorder() {
           : status?.running ? <><i className="size-2.5 rounded-full bg-red rec-dot" aria-hidden="true" /><a href="#/live"><span className="sr-only sm:not-sr-only">{status.synthetic ? "Recording the simulator" : "Recording"}</span><span className="sm:hidden" aria-hidden="true">Rec</span></a></>
             : <span className="text-dim"><span className="sr-only sm:not-sr-only">Not recording</span><span className="sm:hidden" aria-hidden="true">Idle</span></span>}
       </span>
+      {connected && status?.running && status.adapter && <span className="text-faint hidden md:inline" title="Adapter identity, as reported by the adapter">{status.adapter.profile_name}{status.adapter.simulated ? " (simulated)" : ""}</span>}
       {connected && status?.running && <span className="num sm:w-12">{clock(t)}</span>}
       <span className="text-faint hidden xl:inline" title="RangerDanger never clears codes, runs actuator tests or writes to the truck">Read-only</span>
     </div>

@@ -1,10 +1,10 @@
 import { useApi, type Latest, type Support } from "./api";
-import { convert, dateTime, useApp, useUnits } from "./context";
+import { convert, dateTime, endText, useApp, useUnits } from "./context";
 import { useLive } from "./live";
 import { supportText } from "./ui";
 
 export interface Reading {
-  value: number | null; state: "live" | "stale" | "recorded" | "none"; support: Support; age: number | null;
+  value: number | null; state: "live" | "stale" | "recorded" | "none"; support: Support; age: number | null; reason?: string | null;
 }
 const LIVE_STALE_S = 15;
 
@@ -27,15 +27,19 @@ export function useReadings() {
       const age = Math.max(0, t - v[0]);
       return { value: v[1], state: !connected || age > LIVE_STALE_S ? "stale" : "live", support, age };
     }
-    if (stored?.value == null) return { value: null, state: "none", support, age: null };
+    if (stored?.value == null || stored.validity === "no_data") return { value: null, state: "none", support, age: null };
+    if (stored.validity === "stale") return { value: stored.value, state: "stale", support, age: stored.age_s, reason: stored.end_reason ?? latest.data?.end_reason ?? null };
     return { value: stored.value, state: "recorded", support, age: stored.age_s };
   };
   return { live, connected, read, latest, signals, session: live ? status!.session : latest.data?.session ?? null, t };
 }
 
 export function readingNote(r: Reading): string {
-  if (r.state === "stale") return r.age && r.age > LIVE_STALE_S ? `Stale, ${Math.round(r.age)} s old` : "Stale, connection lost";
-  if (r.state === "none") return r.support === "supported" ? "No reading yet" : supportText(r.support);
+  if (r.state === "stale") {
+    const why = r.reason ? `, ${endText(r.reason).toLowerCase()}` : "";
+    return r.age && r.age > LIVE_STALE_S ? `STALE, ${Math.round(r.age)} s old${why}` : `STALE, connection lost${why}`;
+  }
+  if (r.state === "none") return r.support === "supported" ? "No data yet" : r.support === "unsupported" ? "Unavailable: not supported by the truck" : supportText(r.support);
   return "";
 }
 

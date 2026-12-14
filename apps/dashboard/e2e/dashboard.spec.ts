@@ -6,6 +6,7 @@ const SCREENS: Record<string, string> = {
   ghosts: "Ghost hunter", ai: "AI mechanic", electrical: "Electrical health", engine: "Engine health", transmission: "Transmission",
   emissions: "Emissions", modules: "Vehicle modules", explorer: "Telemetry explorer", replay: "Session replay", trips: "Trip analytics",
   reports: "Reports", maintenance: "Maintenance", hardware: "Hardware manager", simulator: "Vehicle simulator", rules: "Rule studio", settings: "Settings",
+  connect: "Connection wizard", vehicle: "Vehicle record", fuel: "Fuel log",
 };
 const banner = (page: Page) => page.getByText("SYNTHETIC", { exact: true });
 const vehicle = (page: Page, name: "2004 Ford Ranger Edge 4x4" | "Simulated Ranger") =>
@@ -65,6 +66,9 @@ test("sample history fills every screen without errors", async ({ page }) => {
     if (path === "") await shot(page, "command-center");
     if (path === "ghosts") await shot(page, "ghost-hunter");
     if (path === "rules") await shot(page, "rule-studio");
+    if (path === "connect") await shot(page, "wizard-simulated");
+    if (path === "vehicle") await shot(page, "vehicle-synthetic");
+    if (path === "fuel") await shot(page, "fuel-synthetic");
   }
 });
 
@@ -369,11 +373,18 @@ test("the VIN helper suggests an engine and the owner confirms it", async ({ pag
 test("no screen overflows a phone", async ({ page }) => {
   await startSimulated(page);
   await page.setViewportSize({ width: 390, height: 844 });
-  const details = { "investigations/INV-000002": "Sudden voltage dip while running", "detections/DET-000002": "Sudden voltage dip while running" };
+  // Titles come from the API: which finding gets which id depends on how the sample history was seeded.
+  const [inv, det] = await Promise.all([
+    page.request.get("/api/investigations/INV-000002").then((r) => r.json() as Promise<{ title: string }>),
+    page.request.get("/api/detections/DET-000002").then((r) => r.json() as Promise<{ title: string }>)]);
+  const details = { "investigations/INV-000002": inv.title, "detections/DET-000002": det.title };
   for (const [path, title] of Object.entries({ ...SCREENS, ...details })) {
     await visit(page, path, title);
     const extra = await page.evaluate(() => document.documentElement.scrollWidth - innerWidth);
     expect(extra, `${path || "command center"} is ${extra}px too wide`).toBeLessThanOrEqual(0);
+    if (path === "connect") await shot(page, "phone-wizard-simulated");
+    if (path === "vehicle") await shot(page, "phone-vehicle-synthetic");
+    if (path === "fuel") await shot(page, "phone-fuel-synthetic");
   }
   await page.goto("/");
   await page.getByRole("button", { name: "Menu" }).click();
@@ -383,6 +394,53 @@ test("no screen overflows a phone", async ({ page }) => {
   await page.goto("/");
   await page.waitForLoadState("networkidle");
   await shot(page, "phone-command-center");
+});
+
+test("fuel log on the demo vehicle: spend split, limits, a refused fill-up, add and delete", async ({ page }) => {
+  await startSimulated(page);
+  await visit(page, "fuel", "Fuel log");
+  await expect(page.getByText("Made-up fill-ups for the simulated truck")).toBeVisible();
+  const split = page.getByTestId("decomposition");
+  await expect(split.getByRole("region", { name: "Spend change by factor" })).toContainText("Distance driven");
+  await expect(split.getByText("SUPPORTED BY DATA").first()).toBeVisible();
+  await expect(split.getByText("NONE YET").first()).toBeVisible();
+  await expect(page.getByTestId("cannot-tell")).toContainText("Spending alone is not a fault diagnosis.");
+  await expect(page.getByTestId("cannot-tell")).toContainText("A fuel leak or a smell of fuel is a safety issue.");
+  await expect(page.getByText("Logged by hand. Economy is computed from fill-ups, not measured by the vehicle.")).toBeVisible();
+  await expect(page.getByText("INCOMPLETE").first()).toBeVisible();
+  const guided = page.getByTestId("guided-check");
+  await expect(guided).toContainText("Possibilities, not confirmed");
+  await expect(guided).toContainText("What is missing");
+  await expect(guided).toContainText("Next checks");
+
+  // Client check mirrors the API and stops before sending.
+  await page.getByLabel("Odometer (km)").fill("95000");
+  await page.getByLabel("Amount (litres)").fill("500");
+  await page.getByRole("button", { name: "Save fill-up" }).click();
+  await expect(page.getByRole("alert")).toContainText("at most 150 litres");
+
+  // The server has the last word: an odometer below an earlier entry is refused with its own text.
+  await page.getByLabel("Date").fill("2026-08-01");
+  await page.getByLabel("Odometer (km)").fill("1000");
+  await page.getByLabel("Amount (litres)").fill("20");
+  await page.getByRole("button", { name: "Save fill-up" }).click();
+  await expect(page.getByRole("alert")).toContainText("the odometer is lower than");
+  problems = problems.filter((p) => !p.includes("status of 422")); // the browser logs every 4xx; this one is the point of the test
+
+  // A good entry is saved, shown, and deleted again.
+  await page.getByLabel("Date").fill("2026-12-01");
+  await page.getByLabel("Odometer (km)").fill("95000");
+  await page.getByLabel("Amount (litres)").fill("30");
+  await page.getByLabel("Total cost (optional)").fill("40");
+  await page.getByRole("button", { name: "Save fill-up" }).click();
+  await expect(page.getByText("Fill-up saved.")).toBeVisible();
+  const fills = page.getByRole("region", { name: "Fill-ups" });
+  const row = fills.getByRole("row", { name: /2026-12-01/ });
+  await expect(row).toBeVisible();
+  page.once("dialog", (d) => void d.accept());
+  await row.getByRole("button", { name: /^Delete fill-up/ }).click();
+  await expect(page.getByText("Fill-up deleted.")).toBeVisible();
+  await expect(fills.getByRole("row", { name: /2026-12-01/ })).toHaveCount(0);
 });
 
 test("deleting a vehicle's data needs its id typed", async ({ page }) => {

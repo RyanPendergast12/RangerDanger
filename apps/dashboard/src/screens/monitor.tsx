@@ -1,10 +1,21 @@
-import { useState } from "react";
-import { api, useAction, useApi, type Codes, type Detection, type Investigation, type Overview, type Readiness, type SessionRow } from "../api";
+import { useEffect, useRef, useState } from "react";
+import { api, useAction, useApi, type Codes, type Detection, type Investigation, type Overview, type Readiness, type SessionRow, type Wizard } from "../api";
 import { Chart, type Line } from "../chart";
 import { clock, endText, eventText, plural, useApp, useUnits } from "../context";
 import { Cluster, Freshness, useReadings } from "../gauges";
+import { ConnectionStatus } from "../status";
 import { refreshStatus, useLive } from "../live";
 import { ActionResult, Choice, DetectionTable, Empty, Load, NoSessions, Page, Panel, SessionLink, Sev, Table, When } from "../ui";
+
+function Status({ vehicleId }: { vehicleId: string }) {
+  // One request per page visit, and again only when a recording starts or ends.
+  const wizard = useApi<Wizard>(`/wizard?vehicle_id=${vehicleId}`);
+  const running = useLive((s) => Boolean(s.status?.running));
+  const ended = useLive((s) => s.endReason);
+  const first = useRef(true);
+  useEffect(() => { if (first.current) { first.current = false; return; } wizard.reload(); }, [running, ended]); // eslint-disable-line
+  return <Load from={wizard}>{(w) => <ConnectionStatus wizard={w} />}</Load>;
+}
 
 const ORDER = ["info", "low", "medium", "high", "critical"];
 
@@ -20,6 +31,7 @@ export function CommandCenter() {
   return (
     <Page title="Command center" lead={lead} actions={<a className="btn" href="#/live">Open live telemetry</a>}>
       <Panel title="Instruments" aside={<Freshness from={readings} />}><Cluster read={readings.read} /></Panel>
+      <Status vehicleId={vehicle.id} />
       <Load from={overview}>{(o) => !o.sessions.length ? <NoSessions what="gauges, trouble codes and findings" /> : <>
         <div className="grid gap-6 lg:grid-cols-[minmax(0,1.7fr)_minmax(0,1fr)] items-start">
           <Panel title="Open investigations" aside={<a href="#/investigations">All investigations</a>} flush>

@@ -5,9 +5,15 @@ export type Severity = "info" | "low" | "medium" | "high" | "critical";
 export type Support = "supported" | "unsupported" | "unknown" | "no_answer" | "prohibited";
 export type InvStatus = "open" | "monitoring" | "resolved" | "dismissed";
 
+export interface Firmware { version: string | null; determinable: boolean; minimum_known: string | null; meets_minimum: boolean | null; note: string | null; check_with: string | null; read_from?: string }
+/** Short adapter identity from GET /status and /wizard. All text is device-supplied: render as text only. */
+export interface AdapterShort {
+  profile_id: string; profile_name: string; identity_confidence: string; banner: string | null; firmware: Firmware | null;
+  cautions: string[]; simulated: boolean; atrv_v: number | null;
+}
 export interface Status {
   version: string; running: boolean; session: string | null; synthetic: boolean | null;
-  vehicle_id: string | null; rules_loaded: number;
+  vehicle_id: string | null; rules_loaded: number; adapter?: AdapterShort | null;
 }
 export interface ProfileData {
   engines: { id: string; name: string; status: string; note: string }[];
@@ -26,9 +32,9 @@ export interface SignalDef {
 }
 export interface LatestSignal {
   value: number | null; unit: string; label: string; source: string; t: number | null; age_s: number | null;
-  support: Support; validity: "no_data" | "stale" | "valid";
+  support: Support; validity: "no_data" | "stale" | "valid"; end_reason?: string | null;
 }
-export interface Latest { session: string | null; running: boolean; synthetic: boolean; signals: Record<string, LatestSignal> }
+export interface Latest { session: string | null; running: boolean; synthetic: boolean; end_reason?: string | null; signals: Record<string, LatestSignal> }
 export interface SessionRow {
   id: string; vehicle_id: string; started_at: string; ended_at: string | null; status: string; source: string;
   synthetic: boolean; scenario: string | null; seed: number | null; adapter: string | null; duration_s: number | null;
@@ -55,7 +61,12 @@ export interface Capabilities {
   discovered: boolean; note?: string; session?: string; at?: string; signals: Record<string, Support>;
   services: Record<string, Support>; modules: { address: string; name: string; answers: string[] }[]; pids: string[];
   vin_masked?: string; engine_hint?: EngineHint | null;
-  adapter?: { identity: string; stn: string | null; protocol_number: string; protocol_auto: boolean; link: string };
+  adapter?: {
+    identity: string; stn: string | null; protocol_number: string; protocol_auto: boolean; link: string;
+    profile_id?: string; profile_name?: string; identity_confidence?: string; banner?: string | null; firmware?: Firmware | null;
+    supports_stn?: boolean; usb?: { vid: string; pid: string } | null; protocol_name?: string; atrv_v?: number | null;
+    cautions?: string[]; unverified?: boolean; simulated?: boolean; genuine_clone_note?: string;
+  };
 }
 export interface EngineHint { engine: string; name: string; basis: string; confidence: string }
 export interface SessionDetail extends Omit<SessionRow, "duration_s" | "codes"> {
@@ -129,6 +140,55 @@ export interface LoggerImport {
   rate_hz: number | null; interval_s: number | null; offset_s: number; aligned: boolean; synthetic: boolean; note: string;
   t_first: number; t_last: number; warnings: string[];
 }
+// -- connection wizard, vehicle record, fuel
+export type StepStatus = "done" | "current" | "pending" | "blocked" | "needs_hardware" | "unavailable";
+export interface WizardStep {
+  id: string; title: string; status: StepStatus; plain_english_detail: string; next_action: string | null;
+  evidence: Record<string, unknown>; endpoint: string | null; simulated: boolean;
+}
+export interface Wizard {
+  vehicle_id: string; simulated: boolean; simulated_notice: string | null; parked_banner: string; read_only: boolean;
+  vehicle_state: { state: "disconnected" | "key_on_engine_off" | "engine_running" | "unknown"; detail: string; rpm: number | null };
+  session: { id: string; running: boolean; end_reason: string | null } | null; adapter: AdapterShort | null;
+  current_step: string; steps: WizardStep[];
+}
+export interface VehicleRecord {
+  vehicle_id: string; synthetic: boolean; label: string; verified_on_vehicle: boolean; verified_note: string;
+  overlay: { status: "absent" | "loaded" | "refused" | "not_applicable"; message: string; example: boolean };
+  evidence_classes: string[];
+  fields: { key: string; label: string; value: unknown; evidence: string; source: string; example?: boolean }[];
+}
+export interface FuelEconomy {
+  fill_id: string; from_fill_id: string | null; status: string; reason: string | null; distance_km: number | null; fuel_l: number | null;
+  days: number | null; l_per_100km: number | null; mpg_us: number | null; cost: number | null; cost_per_km: number | null;
+  cost_per_day: number | null; suspect: boolean; suspect_reason: string | null;
+}
+export interface Fill {
+  id: string; date: string; odometer_km: number; volume_l: number; total_cost: number | null; full_tank: boolean;
+  missed_before: boolean; fuel_grade: string | null; note: string | null; synthetic: boolean; price_per_l: number | null; economy: FuelEconomy | null;
+}
+export interface FuelFactor { before: number; after: number; ratio: number; contribution: number; share: number }
+export interface Fuel {
+  synthetic: boolean; units: { setting: string; stored: string; currency: string }; fills: Fill[]; intervals: FuelEconomy[];
+  months: { month: string; fills: number; volume_l: number; spend: number | null; avg_price_per_l: number | null; distance_km: number | null;
+    distance_note: string | null; l_per_100km: number | null; mpg_us: number | null; incomplete: boolean; incomplete_reasons: string[]; suspect_fills: number }[];
+  summary: { fills: number; full_fills: number; intervals_with_value: number; suspect_intervals: number; distance_km: number | null;
+    fuel_l: number | null; l_per_100km: number | null; mpg_us: number | null; last_fill_date: string | null };
+  decomposition: {
+    status: "ok" | "unknown"; periods: Record<"A" | "B", { month: string | null; distance_km: number | null; litres: number | null; spend: number | null }>;
+    spend_change: number | null; dominant: string | null; mixed?: boolean; missing: string[];
+    factors: Record<"distance" | "price" | "economy", FuelFactor | string>;
+    explanations: { cause: string; evidence: string; detail: string }[]; what_this_cannot_tell_you: string[];
+  };
+  data_gaps: string[]; caution: string;
+}
+/** GET /vehicles/{id}/guided/{topic}: a playbook read against this vehicle's records. Read-only, never a diagnosis. */
+export interface Guided {
+  vehicle_id: string; topic: string; synthetic: boolean; labels: string[]; verdict_note: string;
+  playbook: { id: string; title: string; safety: string[]; cannot_show: string[]; ranking_note: string;
+    hypotheses: { id: string; title: string; verify: { kind: string; text: string }[] }[] };
+  missing_evidence: string[]; next_checks: { order: number; kind: string; text: string }[];
+}
 export interface Telemetry { session: string; series: Record<string, Series> }
 export interface Quality {
   requests: number; errors: number; errors_by_kind: Record<string, number>; good_percent: number | null;
@@ -174,6 +234,17 @@ export function useApi<T>(path: string | null, live = false): Loaded<T> {
   const reload = useCallback(() => setTick((n) => n + 1), []);
   const current = state.path === path;
   return { data: current ? state.data : undefined, error: current ? state.error : undefined, loading: path !== null && (!current || state.loading), reload };
+}
+
+/** Calls `fn` every `ms` while `on` and the tab is visible. Nothing runs in a hidden tab; it catches up when the tab returns. */
+export function usePoll(fn: () => void, ms: number, on: boolean) {
+  useEffect(() => {
+    if (!on) return;
+    const tick = () => { if (!document.hidden) fn(); };
+    const timer = setInterval(tick, ms);
+    document.addEventListener("visibilitychange", tick);
+    return () => { clearInterval(timer); document.removeEventListener("visibilitychange", tick); };
+  }, [fn, ms, on]);
 }
 
 /** Runs an action and keeps its busy, error and success text. */

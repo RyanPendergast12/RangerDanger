@@ -32,7 +32,7 @@ function SystemPage({ system: s, children }: { system: System; children?: ReactN
       }}</Load></Panel>}
       {s.signals.length > 0 && <Panel title="What can be measured"><Table label="Signals" head={["Signal", "Last value", "On this vehicle", "Where it comes from"]}>{s.signals.map((n) => {
         const [r, def] = [readings.read(n), signals[n]!];
-        return <tr key={n}><td className="min-w-40">{def.label}</td><td className={`num whitespace-nowrap ${r.state === "live" ? "" : "text-faint"}`}>{r.value === null ? "None" : show(r.value, def.unit)}{r.state === "stale" && ` (${readingNote(r).toLowerCase()})`}</td>
+        return <tr key={n}><td className="min-w-40">{def.label}</td><td className={`num whitespace-nowrap ${r.state === "live" ? "" : "text-faint"}`}>{r.value === null ? <span className="font-sans font-normal italic">{r.support === "unsupported" ? "Unavailable" : "No data"}</span> : show(r.value, def.unit)}{r.state === "stale" && <span className="font-sans font-normal text-amber"> ({readingNote(r)})</span>}</td>
           <td className="whitespace-nowrap"><SupportTag value={r.support} /></td><td className="text-dim min-w-52">{def.source}</td></tr>;
       })}</Table></Panel>}
       <Notice>{s.note}</Notice>

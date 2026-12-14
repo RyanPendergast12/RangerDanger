@@ -110,6 +110,16 @@ export function Tag({ children, tone }: { children: ReactNode; tone?: "red" | "a
 }
 export const SyntheticTag = () => <Tag tone="blue">Synthetic</Tag>;
 
+/** One set of text badges for where a value comes from or how good it is. Text carries the meaning, colour only helps. */
+const BADGES = {
+  simulated: ["SIMULATED", "blue"], synthetic: ["SYNTHETIC DATA", "blue"], real: ["REAL", undefined],
+  unavailable: ["UNAVAILABLE", undefined], stale: ["STALE", "amber"],
+} as const;
+export function Badge({ kind }: { kind: keyof typeof BADGES }) {
+  const [text, tone] = BADGES[kind];
+  return <Tag {...(tone ? { tone } : {})}>{text}</Tag>;
+}
+
 export function Field({ label, hint, children }: { label: string; hint?: ReactNode; children: ReactNode }) {
   return <label className="flex flex-col gap-1 min-w-0"><span className="font-medium text-[14px]">{label}</span>{children}
     {hint && <span className="text-faint text-[13px]">{hint}</span>}</label>;
